@@ -94,3 +94,19 @@ uv run --project backend pytest backend\tests\test_documents.py::test_real_word_
 Consulter [l'architecture](docs/ARCHITECTURE.md) et les [consignes de sécurité](docs/SECURITY.md)
 avant toute ouverture sur le réseau. Une validation DSI/RSSI et un certificat interne sont requis
 pour un usage administratif réel.
+
+## Comparer les modèles Ollama
+
+Le benchmark préchauffe les modèles, utilise la même demande et les mêmes paramètres, puis affiche
+les vitesses de lecture du contexte et de génération. Les réponses complètes sont conservées sous
+`data/benchmarks/` pour permettre une comparaison qualitative :
+
+```powershell
+.\scripts\benchmark-ollama.ps1
+```
+
+Pour mesurer séparément le coût du reasoning :
+
+```powershell
+.\scripts\benchmark-ollama.ps1 -Thinking
+```

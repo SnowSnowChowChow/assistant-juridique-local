@@ -213,7 +213,7 @@ class LocalOpenAICompatibleLLM(LLMProvider):
                 "num_predict": (
                     self.settings.llm_max_tokens
                     if (self.settings.llm_thinking if thinking is None else thinking)
-                    else min(self.settings.llm_max_tokens, 4096)
+                    else min(self.settings.llm_max_tokens, 2048)
                 ),
             },
         }
