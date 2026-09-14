@@ -21,6 +21,25 @@ QUERY_ALIASES = {
     "fonctionaire": "fonctionnaire",
     "contractual": "contractuel",
 }
+QUERY_EXPANSIONS = {
+    # Les textes officiels emploient presque toujours l'intitulé développé,
+    # alors que les utilisateurs saisissent couramment seulement « ASA ».
+    "asa": (
+        "autorisation",
+        "autorisations",
+        "spéciale",
+        "spéciales",
+        "absence",
+    ),
+}
+
+
+def expand_legal_query(query: str) -> str:
+    tokens = re.findall(r"[\wÀ-ÿ'-]{2,}", query.casefold())
+    expanded = list(tokens)
+    for token in tokens:
+        expanded.extend(QUERY_EXPANSIONS.get(token, ()))
+    return " ".join(expanded)
 
 
 class HybridRetriever:
@@ -39,8 +58,9 @@ class HybridRetriever:
         applicable_date: date | None = None,
         limit: int = 10,
     ) -> list[Evidence]:
-        lexical = await self._lexical(db, query, 50)
-        query_vector = (await self.embeddings.embed([query]))[0]
+        expanded_query = expand_legal_query(query)
+        lexical = await self._lexical(db, expanded_query, 50)
+        query_vector = (await self.embeddings.embed([expanded_query]))[0]
         dense = await self.vectors.search(query_vector, limit=50)
         fused: dict[str, float] = {}
         for rank, (chunk_id, _) in enumerate(lexical, start=1):
@@ -103,7 +123,7 @@ class HybridRetriever:
                     },
                 )
             )
-        return await self.reranker.rerank(query, evidence, limit=min(limit, 15))
+        return await self.reranker.rerank(expanded_query, evidence, limit=min(limit, 15))
 
     async def _lexical(self, db: AsyncSession, query: str, limit: int) -> list[tuple[str, float]]:
         raw_terms = re.findall(r"[\wÀ-ÿ'-]{2,}", query.casefold())
