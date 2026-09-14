@@ -37,13 +37,18 @@ class LLMProvider(ABC):
         *,
         tools: Sequence[ToolDefinition] = (),
         temperature: float = 0.1,
+        thinking: bool | None = None,
     ) -> str:
         raise NotImplementedError
 
     async def stream(
-        self, messages: Sequence[dict[str, Any]], *, temperature: float = 0.1
+        self,
+        messages: Sequence[dict[str, Any]],
+        *,
+        temperature: float = 0.1,
+        thinking: bool | None = None,
     ) -> AsyncIterator[str]:
-        yield await self.complete(messages, temperature=temperature)
+        yield await self.complete(messages, temperature=temperature, thinking=thinking)
 
 
 class EmbeddingProvider(ABC):

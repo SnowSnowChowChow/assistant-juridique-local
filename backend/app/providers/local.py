@@ -137,11 +137,14 @@ class LocalOpenAICompatibleLLM(LLMProvider):
         *,
         tools: Sequence[ToolDefinition] = (),
         temperature: float = 0.1,
+        thinking: bool | None = None,
     ) -> str:
         if self.settings.llm_base_url.startswith("mock://"):
             return self._mock(messages)
         if self._uses_ollama_native_api():
-            return await self._complete_with_ollama(messages, temperature=temperature)
+            return await self._complete_with_ollama(
+                messages, temperature=temperature, thinking=thinking
+            )
         endpoint = self.settings.llm_base_url.rstrip("/") + "/chat/completions"
         headers = {"Content-Type": "application/json"}
         if self.settings.llm_api_key:
@@ -152,7 +155,9 @@ class LocalOpenAICompatibleLLM(LLMProvider):
             "temperature": temperature,
             "stream": False,
             "max_tokens": self.settings.llm_max_tokens,
-            "chat_template_kwargs": {"enable_thinking": False},
+            "chat_template_kwargs": {
+                "enable_thinking": self.settings.llm_thinking if thinking is None else thinking
+            },
         }
         if self.settings.llm_reasoning_effort:
             body["reasoning_effort"] = self.settings.llm_reasoning_effort
@@ -184,7 +189,11 @@ class LocalOpenAICompatibleLLM(LLMProvider):
         return parsed.hostname in {"127.0.0.1", "localhost"} and parsed.port == 11434
 
     async def _complete_with_ollama(
-        self, messages: Sequence[dict[str, Any]], *, temperature: float
+        self,
+        messages: Sequence[dict[str, Any]],
+        *,
+        temperature: float,
+        thinking: bool | None,
     ) -> str:
         parsed = urlparse(self.settings.llm_base_url)
         endpoint = f"{parsed.scheme}://{parsed.netloc}/api/chat"
@@ -192,14 +201,20 @@ class LocalOpenAICompatibleLLM(LLMProvider):
             "model": self.settings.llm_model,
             "messages": list(messages),
             "stream": False,
-            "think": self.settings.llm_thinking,
+            "think": self.settings.llm_thinking if thinking is None else thinking,
             # Cette valeur par requête prend le pas sur OLLAMA_KEEP_ALIVE et
             # ne concerne donc que l'assistant juridique.
             "keep_alive": self.settings.llm_keep_alive,
             "options": {
                 "temperature": temperature,
                 "num_ctx": self.settings.llm_context_size,
-                "num_predict": self.settings.llm_max_tokens,
+                # Le mode rapide conserve une réponse confortable, sans autoriser
+                # une génération interminable pour une question courante.
+                "num_predict": (
+                    self.settings.llm_max_tokens
+                    if (self.settings.llm_thinking if thinking is None else thinking)
+                    else min(self.settings.llm_max_tokens, 4096)
+                ),
             },
         }
         async with httpx.AsyncClient(timeout=self.settings.llm_timeout_seconds) as client:

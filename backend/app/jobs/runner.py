@@ -111,6 +111,7 @@ class JobRunner:
             question=payload["question"],
             attachments=attachments,
             applicable_date=applicable_date,
+            thinking=payload.get("analysis_mode") == "deep",
         )
         job.progress = 85
         message = Message(

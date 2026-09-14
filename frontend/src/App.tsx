@@ -23,6 +23,7 @@ import { api, Conversation, ConversationDetail, Job, User, watchJob } from "./ap
 import { formatFileSize, parseTemplateFields } from "./features/documents";
 
 type Page = "chat" | "documents" | "watch" | "admin";
+type AnalysisMode = "fast" | "deep";
 
 function AuthScreen({ onAuthenticated }: { onAuthenticated: (user: User) => void }) {
   const [setup, setSetup] = useState<boolean | null>(null);
@@ -93,6 +94,7 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
   const [progress, setProgress] = useState(0);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [error, setError] = useState("");
+  const [analysisMode, setAnalysisMode] = useState<AnalysisMode>("fast");
   const endRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -101,7 +103,7 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
     setDetail(await api<ConversationDetail>(`/conversations/${activeId}`));
   }, [activeId]);
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { setAttachments([]); }, [activeId]);
+  useEffect(() => { setAttachments([]); setAnalysisMode("fast"); }, [activeId]);
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [detail, busy]);
   useEffect(() => {
     if (!busy) { setElapsedSeconds(0); return; }
@@ -132,7 +134,7 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
     try {
       const job = await api<Job>(`/conversations/${activeId}/messages`, {
         method: "POST",
-        body: JSON.stringify({ content: question, attachment_ids: attachments.map((item) => item.id) }),
+        body: JSON.stringify({ content: question, attachment_ids: attachments.map((item) => item.id), analysis_mode: analysisMode }),
       });
       setQuestion(""); setAttachments([]); await load(); await refresh();
       watchJob(job.id, (update) => {
@@ -147,7 +149,7 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
   const progressLabel = progress < 20
     ? "Mise en file et préparation de votre demande"
     : progress < 85
-      ? "Recherche des sources et raisonnement du modèle local"
+      ? analysisMode === "deep" ? "Recherche des sources et analyse approfondie" : "Recherche des sources et rédaction rapide"
       : "Vérification des citations et préparation de la réponse";
   const elapsedLabel = `${Math.floor(elapsedSeconds / 60)} min ${String(elapsedSeconds % 60).padStart(2, "0")} s`;
   return (
@@ -164,6 +166,10 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
         {error && <p className="error">{error}</p>}<div ref={endRef} />
       </div>
       {attachments.length > 0 && <div className="attachment-chips">{attachments.map((item) => <span key={item.id}>{item.filename}<button type="button" onClick={() => setAttachments((current) => current.filter((candidate) => candidate.id !== item.id))} aria-label={`Retirer ${item.filename}`}><X size={13} /></button></span>)}</div>}
+      <div className="analysis-mode" role="group" aria-label="Mode d’analyse">
+        <button type="button" className={analysisMode === "fast" ? "active" : ""} disabled={busy} onClick={() => setAnalysisMode("fast")}><strong>Rapide</strong><span>Questions courantes, résumés et rédaction</span></button>
+        <button type="button" className={analysisMode === "deep" ? "active" : ""} disabled={busy} onClick={() => setAnalysisMode("deep")}><strong>Analyse approfondie</strong><span>Dossiers complexes et comparaisons juridiques</span></button>
+      </div>
       <form className="composer" onSubmit={send}>
         <input ref={fileRef} className="file-input" type="file" accept=".pdf,.docx,.txt,.xlsx,.pptx" onChange={(event) => void attach(event.target.files?.[0])} />
         <button type="button" className="icon-button" aria-label="Joindre un document" disabled={uploading} onClick={() => fileRef.current?.click()}>{uploading ? <RefreshCw className="spin" size={18} /> : <FilePlus2 size={20} />}</button>
@@ -171,7 +177,7 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
         <button className="send" type="submit" disabled={busy || !question.trim()} aria-label="Envoyer"><Send size={19} /></button>
       </form>
       <p className="disclaimer">Aide à l’analyse — vérifiez les sources avant toute décision administrative.</p>
-      {busy && <div className="analysis-overlay" role="status" aria-live="polite" aria-label="Analyse juridique en cours"><div className="analysis-dialog"><div className="analysis-spinner"><RefreshCw className="spin" size={29} /></div><p className="eyebrow">TRAITEMENT LOCAL EN COURS</p><h3>L’assistant juridique travaille</h3><p>{progressLabel}</p><div className="progress-track" aria-hidden="true"><span style={{ width: `${Math.max(7, progress)}%` }} /></div><small>{progress}% · Temps écoulé : {elapsedLabel}</small><small>Le modèle peut prendre plusieurs minutes lorsqu’il utilise le reasoning.</small></div></div>}
+      {busy && <div className="analysis-overlay" role="status" aria-live="polite" aria-label="Analyse juridique en cours"><div className="analysis-dialog"><div className="analysis-spinner"><RefreshCw className="spin" size={29} /></div><p className="eyebrow">TRAITEMENT LOCAL EN COURS</p><h3>L’assistant juridique travaille</h3><p>{progressLabel}</p><div className="progress-track" aria-hidden="true"><span style={{ width: `${Math.max(7, progress)}%` }} /></div><small>{progress}% · Temps écoulé : {elapsedLabel}</small><small>Mode utilisé : {analysisMode === "deep" ? "analyse approfondie" : "rapide"}.</small></div></div>}
     </section>
   );
 }

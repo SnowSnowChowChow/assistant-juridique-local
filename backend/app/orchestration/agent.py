@@ -55,6 +55,7 @@ class LegalAgent:
         question: str,
         attachments: Sequence[Attachment] = (),
         applicable_date: date | None = None,
+        thinking: bool = False,
     ) -> tuple[str, list[Evidence]]:
         retrieved = await self.retriever.search(
             db, question, applicable_date=applicable_date, limit=10
@@ -120,7 +121,7 @@ class LegalAgent:
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_prompt},
         ]
-        answer = await self.llm.complete(messages, temperature=0.1)
+        answer = await self.llm.complete(messages, temperature=0.1, thinking=thinking)
         valid, invalid = validate_citations(answer, evidence)
         if not valid:
             correction = (
@@ -140,6 +141,7 @@ class LegalAgent:
                     {"role": "user", "content": correction},
                 ],
                 temperature=0.0,
+                thinking=thinking,
             )
             valid, _ = validate_citations(answer, evidence)
         if not valid:

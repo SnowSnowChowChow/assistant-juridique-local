@@ -82,6 +82,7 @@ class MessageCreate(BaseModel):
     content: str = Field(min_length=1, max_length=100_000)
     attachment_ids: list[str] = Field(default_factory=list, max_length=20)
     applicable_date: date | None = None
+    analysis_mode: Literal["fast", "deep"] = "fast"
 
 
 class JobView(BaseModel):

@@ -206,6 +206,7 @@ async def post_message(
                 "conversation_id": conversation.id,
                 "question": question,
                 "attachment_ids": payload.attachment_ids,
+                "analysis_mode": payload.analysis_mode,
                 "applicable_date": (
                     payload.applicable_date.isoformat() if payload.applicable_date else None
                 ),
