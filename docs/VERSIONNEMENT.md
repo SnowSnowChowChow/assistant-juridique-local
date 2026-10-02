@@ -4,6 +4,15 @@ Le dépôt `SnowSnowChowChow/assistant-juridique-local` est privé. Il conserve 
 code et la documentation technique. Les clés PISTE, documents métier, comptes,
 conversations, bases, modèles et sauvegardes locales restent hors du dépôt.
 
+La reprise Docker est publiée dans la [demande de fusion nº 1](https://github.com/SnowSnowChowChow/assistant-juridique-local/pull/1),
+sur la branche `codex/docker-clean-foundation`. Le commit `2f7880c` conserve les
+évolutions existantes et ajoute cette fondation ; `main` conserve la version
+précédente jusqu'à la fusion.
+
+La première version de cette fondation est repérée par le tag
+`v0.1.0-docker-dev`. Ce nom indique une version de développement, avec les
+limites décrites dans `VERIFICATION.md`.
+
 ## Une branche par lot du plan
 
 Chaque lot de `PLAN_ACTION.md` se réalise sur une branche `codex/...`. Une pull
