@@ -1,0 +1,85 @@
+name: rag-juridique
+
+services:
+  app:
+    image: rag-juridique:${APP_IMAGE_TAG:-dev}
+    build:
+      context: .
+      target: ${DOCKER_APP_TARGET:-runtime-core}
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+    environment:
+      LEGAL_ENV: development
+      LEGAL_DATA_DIR: /app/data
+      LEGAL_DATABASE_URL: sqlite+aiosqlite:////app/data/legal_assistant.db
+      LEGAL_QDRANT_PATH: /app/data/qdrant
+      LEGAL_FRONTEND_DIST: /app/frontend/dist
+      LEGAL_ALLOWED_ORIGINS: '["http://localhost:${APP_PORT:-8000}","http://127.0.0.1:${APP_PORT:-8000}"]'
+      LEGAL_COOKIE_SECURE: "false"
+      LEGAL_MALWARE_SCANNER: disabled
+      LEGAL_PDF_EXPORTER: libreoffice
+      LEGAL_LLM_BASE_URL: ${LLM_BASE_URL:-mock://docker-development}
+      LEGAL_LLM_MODEL: ${LLM_MODEL:-qwen3.5:9b}
+      LEGAL_LLM_FLASH_MODEL: ${LLM_FLASH_MODEL:-qwen3.5:9b}
+      LEGAL_LLM_CONTEXT_SIZE: ${LLM_CONTEXT_SIZE:-32768}
+      LEGAL_LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-4096}
+      LEGAL_LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-600}
+      LEGAL_LLM_THINKING: ${LLM_THINKING:-false}
+      LEGAL_EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-hash}
+      LEGAL_EMBEDDING_MODEL: BAAI/bge-m3
+      LEGAL_RERANKER_MODEL: BAAI/bge-reranker-v2-m3
+      LEGAL_PISTE_CREDENTIALS_FILE: ${PISTE_CREDENTIALS_FILE:-}
+      LEGAL_AUTOMATIC_SOURCE_SYNC: ${AUTOMATIC_SOURCE_SYNC:-false}
+      LEGAL_ORGANIZATION_NAME: DISP Grand Est
+      LEGAL_ORGANIZATION_UNIT: DRHRS
+      LEGAL_ORGANIZATION_DOMAIN: administration pénitentiaire
+      LEGAL_PUBLIC_SERVICE_BRANCH: fonction publique d'État
+    volumes:
+      - app-data:/app/data
+      - model-cache:/app/cache
+      - ./docker/secrets:/run/secrets:ro
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+      - /home/rag:uid=10001,gid=10001,mode=0700,size=128m
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 30s
+
+  ollama:
+    profiles: [gpu]
+    image: ${OLLAMA_IMAGE:-ollama/ollama:0.34.2}
+    restart: unless-stopped
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_KEEP_ALIVE: 5m
+    volumes:
+      - ollama-models:/root/.ollama
+    expose:
+      - "11434"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  app-data:
+  model-cache:
+  ollama-models:

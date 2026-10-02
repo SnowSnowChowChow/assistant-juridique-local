@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import re
 import time
 from datetime import date
@@ -165,6 +166,180 @@ class LegifranceConnector:
             f"{self.base_url}/consult/legiPart",
             json_body={"textId": text_id, "date": at_date.isoformat()},
         )
+
+    async def search_administrative_jurisprudence(
+        self, query: str, *, since: date, page_size: int, page_number: int = 1
+    ) -> list[dict[str, Any]]:
+        """Recherche historique dans le fonds CETAT officiel de Légifrance."""
+        found: dict[str, dict[str, Any]] = {}
+        remaining, page = max(1, page_size), max(1, page_number)
+        while remaining:
+            current_size = min(remaining, 100)
+            payload = await self.client.request(
+                "POST",
+                f"{self.base_url}/search",
+                json_body={
+                    "fond": "CETAT",
+                    "recherche": {
+                        "champs": [{"typeChamp": "ALL", "operateur": "ET", "criteres": [{"valeur": sanitize_legal_query(query), "proximite": 2, "operateur": "ET", "typeRecherche": "UN_DES_MOTS"}]}],
+                        "filtres": [{"facette": "DATE_DECISION", "dates": {"start": since.isoformat(), "end": date.today().isoformat()}}],
+                        "fromAdvancedRecherche": False, "pageSize": current_size, "pageNumber": page,
+                        "operateur": "ET", "typePagination": "DEFAUT", "sort": "PERTINENCE", "secondSort": "DATE_DESC",
+                    },
+                },
+            )
+            raw_results = payload.get("results", []) if isinstance(payload, dict) else []
+            for result in raw_results:
+                for text_id in self._extract_text_ids(result, "CETATEXT"):
+                    # Conserver le titre et les métadonnées renvoyés par la source.
+                    record = dict(result) if isinstance(result, dict) else {}
+                    record["id"] = text_id
+                    found.setdefault(text_id, record)
+            if len(raw_results) < current_size:
+                break
+            remaining -= current_size
+            page += 1
+        return list(found.values())
+
+    async def search_judicial_jurisprudence(
+        self, query: str, *, since: date, page_size: int, page_number: int = 1
+    ) -> list[dict[str, Any]]:
+        found: dict[str, dict[str, Any]] = {}
+        remaining, page = max(1, page_size), max(1, page_number)
+        while remaining:
+            current_size = min(remaining, 100)
+            payload = await self._search_jurisprudence(
+                fond="JURI", query=query, since=since, page_size=current_size, page_number=page
+            )
+            raw_results = payload.get("results", []) if isinstance(payload, dict) else []
+            for result in raw_results:
+                for text_id in self._extract_text_ids(result, "JURITEXT"):
+                    record = dict(result) if isinstance(result, dict) else {}
+                    record["id"] = text_id
+                    found.setdefault(text_id, record)
+            if len(raw_results) < current_size:
+                break
+            remaining -= current_size
+            page += 1
+        return list(found.values())
+
+    async def _search_jurisprudence(
+        self, *, fond: str, query: str, since: date, page_size: int, page_number: int = 1
+    ) -> Any:
+        return await self.client.request(
+            "POST",
+            f"{self.base_url}/search",
+            json_body={
+                "fond": fond,
+                "recherche": {
+                    "champs": [{
+                        "typeChamp": "ALL",
+                        "operateur": "ET",
+                        "criteres": [{
+                            "valeur": sanitize_legal_query(query),
+                            "proximite": 2,
+                            "operateur": "ET",
+                            "typeRecherche": "UN_DES_MOTS",
+                        }],
+                    }],
+                    "filtres": [{
+                        "facette": "DATE_DECISION",
+                        "dates": {"start": since.isoformat(), "end": date.today().isoformat()},
+                    }],
+                    "fromAdvancedRecherche": False,
+                    "pageSize": min(max(1, page_size), 100),
+                    "pageNumber": max(1, page_number),
+                    "operateur": "ET",
+                    "typePagination": "DEFAUT",
+                    "sort": "PERTINENCE",
+                    "secondSort": "DATE_DESC",
+                },
+            },
+        )
+
+    @staticmethod
+    def _extract_text_ids(value: Any, prefix: str) -> list[str]:
+        ids: list[str] = []
+
+        def collect(item: Any) -> None:
+            if isinstance(item, dict):
+                for child in item.values():
+                    collect(child)
+            elif isinstance(item, list):
+                for child in item:
+                    collect(child)
+            elif isinstance(item, str):
+                ids.extend(re.findall(rf"{prefix}\d+", item))
+
+        collect(value)
+        return list(dict.fromkeys(ids))
+
+    async def get_administrative_decision(self, text_id: str) -> dict[str, Any]:
+        payload = await self.client.request(
+            "POST", f"{self.base_url}/consult/juri", json_body={"textId": text_id}
+        )
+        return payload if isinstance(payload, dict) else {"content": str(payload)}
+
+    def extract_administrative_content(self, payload: dict[str, Any]) -> str:
+        """Extrait le texte juridique d'une réponse /consult/juri, malgré ses variantes."""
+        candidates: list[str] = []
+        useful_keys = {"texte", "text", "content", "body", "contenu", "decision", "texteintegral"}
+
+        def walk(value: Any, key: str = "") -> None:
+            if isinstance(value, dict):
+                for child_key, child in value.items():
+                    walk(child, str(child_key).casefold())
+            elif isinstance(value, list):
+                for child in value:
+                    walk(child, key)
+            elif isinstance(value, str) and key in useful_keys:
+                plain = re.sub(r"<[^>]+>", " ", html.unescape(value))
+                plain = re.sub(r"\s+", " ", plain).strip()
+                if len(plain) >= 300:
+                    candidates.append(plain)
+
+        walk(payload)
+        return max(candidates, key=len, default="")
+
+    @staticmethod
+    def administrative_result_id(result: dict[str, Any]) -> str | None:
+        def find(value: Any) -> str | None:
+            if isinstance(value, dict):
+                for child in value.values():
+                    found = find(child)
+                    if found:
+                        return found
+            elif isinstance(value, list):
+                for child in value:
+                    found = find(child)
+                    if found:
+                        return found
+            elif isinstance(value, str):
+                match = re.search(r"(?:CETATEXT|JURITEXT)\d+", value)
+                if match:
+                    return match.group(0)
+            return None
+
+        found = find(result)
+        if found:
+            return found
+        return None
+
+    @staticmethod
+    def administrative_result_title(result: dict[str, Any], text_id: str) -> str:
+        candidates: list[str] = []
+
+        def walk(value: Any, key: str = "") -> None:
+            if isinstance(value, dict):
+                for child_key, child in value.items():
+                    walk(child, str(child_key).casefold())
+            elif isinstance(value, str) and key in {"title", "titre", "label"} and value.strip():
+                candidates.append(value)
+
+        walk(result)
+        if candidates:
+            return re.sub(r"\s+", " ", candidates[0]).strip()[:500]
+        return f"Jurisprudence administrative — {text_id}"
 
     def flatten_code(self, payload: dict[str, Any]) -> str:
         articles: list[tuple[str, str]] = []

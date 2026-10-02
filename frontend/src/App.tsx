@@ -1,5 +1,6 @@
 import {
   BookOpen,
+  Clock3,
   FilePlus2,
   Files,
   LogOut,
@@ -23,7 +24,12 @@ import { api, Conversation, ConversationDetail, Job, User, watchJob } from "./ap
 import { formatFileSize, parseTemplateFields } from "./features/documents";
 
 type Page = "chat" | "documents" | "watch" | "admin";
-type AnalysisMode = "fast" | "deep";
+type AnalysisMode = "flash" | "fast" | "deep";
+
+function formatResponseTime(seconds: number): string {
+  if (seconds < 60) return `${seconds} s`;
+  return `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, "0")} s`;
+}
 
 function AuthScreen({ onAuthenticated }: { onAuthenticated: (user: User) => void }) {
   const [setup, setSetup] = useState<boolean | null>(null);
@@ -95,21 +101,53 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [error, setError] = useState("");
   const [analysisMode, setAnalysisMode] = useState<AnalysisMode>("fast");
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const watchStopRef = useRef<(() => void) | null>(null);
 
   const load = useCallback(async () => {
     if (!activeId) return setDetail(null);
     setDetail(await api<ConversationDetail>(`/conversations/${activeId}`));
   }, [activeId]);
+  const stopTracking = useCallback(() => {
+    watchStopRef.current?.();
+    watchStopRef.current = null;
+  }, []);
+  const trackJob = useCallback((job: Job) => {
+    stopTracking();
+    setActiveJobId(job.id); setBusy(true); setProgress(job.progress);
+    const startedAt = job.created_at ? new Date(job.created_at).getTime() : Date.now();
+    setElapsedSeconds(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    watchStopRef.current = watchJob(job.id, (update) => {
+      setProgress(update.progress);
+      if (update.status === "complete") {
+        stopTracking(); setBusy(false); setActiveJobId(null); void load(); void refresh();
+      }
+      if (update.status === "failed") {
+        stopTracking(); setBusy(false); setActiveJobId(null); setError(update.error ?? "La génération a échoué.");
+      }
+      if (update.status === "cancelled") {
+        stopTracking(); setBusy(false); setActiveJobId(null); setError("Génération interrompue.");
+      }
+    });
+  }, [load, refresh, stopTracking]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { setAttachments([]); setAnalysisMode("fast"); }, [activeId]);
+  useEffect(() => {
+    let cancelled = false;
+    stopTracking();
+    setBusy(false); setActiveJobId(null); setProgress(0);
+    if (!activeId) return;
+    void api<Job | null>(`/conversations/${activeId}/active-job`).then((job) => {
+      if (!cancelled && job && ["queued", "running"].includes(job.status)) trackJob(job);
+    }).catch(() => undefined);
+    return () => { cancelled = true; stopTracking(); };
+  }, [activeId, stopTracking, trackJob]);
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [detail, busy]);
   useEffect(() => {
     if (!busy) { setElapsedSeconds(0); return; }
-    const startedAt = Date.now();
-    setElapsedSeconds(0);
-    const timer = window.setInterval(() => setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000)), 1000);
+    const timer = window.setInterval(() => setElapsedSeconds((value) => value + 1), 1000);
     return () => window.clearInterval(timer);
   }, [busy]);
 
@@ -136,20 +174,27 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
         method: "POST",
         body: JSON.stringify({ content: question, attachment_ids: attachments.map((item) => item.id), analysis_mode: analysisMode }),
       });
+      trackJob(job);
       setQuestion(""); setAttachments([]); await load(); await refresh();
-      watchJob(job.id, (update) => {
-        setProgress(update.progress);
-        if (update.status === "complete") { setBusy(false); void load(); void refresh(); }
-        if (update.status === "failed") { setBusy(false); setError(update.error ?? "La génération a échoué."); }
-      });
     } catch (reason) { setBusy(false); setError((reason as Error).message); }
+  }
+
+  async function cancelGeneration() {
+    if (!activeJobId) return;
+    try {
+      await api<Job>(`/jobs/${activeJobId}/cancel`, { method: "POST" });
+      stopTracking();
+      setBusy(false);
+      setActiveJobId(null);
+      setError("Génération interrompue.");
+    } catch (reason) { setError((reason as Error).message); }
   }
 
   if (!activeId) return <section className="empty"><Scale size={40} /><h2>Votre espace d’analyse juridique</h2><p>Sélectionnez ou créez une conversation.</p></section>;
   const progressLabel = progress < 20
     ? "Mise en file et préparation de votre demande"
     : progress < 85
-      ? analysisMode === "deep" ? "Recherche des sources et analyse approfondie" : "Recherche des sources et rédaction rapide"
+      ? analysisMode === "deep" ? "Recherche des sources et analyse approfondie" : analysisMode === "flash" ? "Recherche des sources et rédaction Flash" : "Recherche des sources et rédaction rapide"
       : "Vérification des citations et préparation de la réponse";
   const elapsedLabel = `${Math.floor(elapsedSeconds / 60)} min ${String(elapsedSeconds % 60).padStart(2, "0")} s`;
   return (
@@ -159,14 +204,27 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
         {detail?.messages.map((message) => (
           <article className={`message ${message.role}`} key={message.id}>
             <div className="avatar">{message.role === "user" ? "Vous" : <Scale size={18} />}</div>
-            <div className="message-body">{message.role === "assistant" ? <ReactMarkdown>{message.content}</ReactMarkdown> : <p>{message.content}</p>}<SourcePanel sources={message.sources} /></div>
+            <div className="message-body">
+              {message.role === "assistant" && message.status === "clarification" &&
+                <div className="clarification-label">Précision nécessaire avant de conclure</div>}
+              {message.role === "assistant" && message.response_seconds !== null && message.response_seconds !== undefined &&
+                <div className="response-duration"><Clock3 size={13} /> Réponse en {formatResponseTime(message.response_seconds)}</div>}
+              {message.role === "assistant" ? <ReactMarkdown>{message.content}</ReactMarkdown> : <p>{message.content}</p>}
+              <SourcePanel sources={message.sources} />
+            </div>
           </article>
         ))}
-        {busy && <div className="working"><RefreshCw className="spin" size={16} /> Analyse locale et vérification des sources… {progress}%</div>}
+        {busy && <div className="generation-status" role="status" aria-live="polite" aria-label="Analyse juridique en cours">
+          <div className="generation-status-heading"><RefreshCw className="spin" size={16} /><span>{progressLabel}</span><strong>{progress}%</strong></div>
+          <div className="progress-track" aria-hidden="true"><span style={{ width: `${Math.max(7, progress)}%` }} /></div>
+          <small>Temps écoulé : {elapsedLabel} · Mode : {analysisMode === "deep" ? "analyse approfondie · Qwen 27B" : analysisMode === "flash" ? "Flash · Qwen 3.5 9B" : "rapide · Qwen 27B"}</small>
+          <button type="button" className="cancel-generation" onClick={() => void cancelGeneration()}><X size={14} /> Interrompre</button>
+        </div>}
         {error && <p className="error">{error}</p>}<div ref={endRef} />
       </div>
       {attachments.length > 0 && <div className="attachment-chips">{attachments.map((item) => <span key={item.id}>{item.filename}<button type="button" onClick={() => setAttachments((current) => current.filter((candidate) => candidate.id !== item.id))} aria-label={`Retirer ${item.filename}`}><X size={13} /></button></span>)}</div>}
       <div className="analysis-mode" role="group" aria-label="Mode d’analyse">
+        <button type="button" className={analysisMode === "flash" ? "active" : ""} disabled={busy} onClick={() => setAnalysisMode("flash")}><strong>Flash</strong><span>Réponses courtes et demandes simples</span></button>
         <button type="button" className={analysisMode === "fast" ? "active" : ""} disabled={busy} onClick={() => setAnalysisMode("fast")}><strong>Rapide</strong><span>Questions courantes, résumés et rédaction</span></button>
         <button type="button" className={analysisMode === "deep" ? "active" : ""} disabled={busy} onClick={() => setAnalysisMode("deep")}><strong>Analyse approfondie</strong><span>Dossiers complexes et comparaisons juridiques</span></button>
       </div>
@@ -177,7 +235,6 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
         <button className="send" type="submit" disabled={busy || !question.trim()} aria-label="Envoyer"><Send size={19} /></button>
       </form>
       <p className="disclaimer">Aide à l’analyse — vérifiez les sources avant toute décision administrative.</p>
-      {busy && <div className="analysis-overlay" role="status" aria-live="polite" aria-label="Analyse juridique en cours"><div className="analysis-dialog"><div className="analysis-spinner"><RefreshCw className="spin" size={29} /></div><p className="eyebrow">TRAITEMENT LOCAL EN COURS</p><h3>L’assistant juridique travaille</h3><p>{progressLabel}</p><div className="progress-track" aria-hidden="true"><span style={{ width: `${Math.max(7, progress)}%` }} /></div><small>{progress}% · Temps écoulé : {elapsedLabel}</small><small>Mode utilisé : {analysisMode === "deep" ? "analyse approfondie" : "rapide"}.</small></div></div>}
     </section>
   );
 }
@@ -235,7 +292,7 @@ function AdminPage() {
     setStats(nextStats); setUsers(nextUsers); setTemplates(nextTemplates);
   };
   useEffect(() => { void load(); }, []);
-  async function sync() { try { setError(""); const next = await api<Job>("/admin/sync", { method: "POST", body: JSON.stringify({ sources: ["legifrance", "judilibre"] }) }); setJob(next); watchJob(next.id, (value) => { setJob(value); if (value.status === "complete") void load(); if (value.status === "failed") setError(value.error ?? "La synchronisation a échoué."); }); } catch (reason) { setError((reason as Error).message); } }
+  async function sync(sources = ["legifrance", "judilibre", "justice_administrative"]) { try { setError(""); const next = await api<Job>("/admin/sync", { method: "POST", body: JSON.stringify({ sources }) }); setJob(next); watchJob(next.id, (value) => { setJob(value); if (value.status === "complete") void load(); if (value.status === "failed") setError(value.error ?? "La synchronisation a échoué."); }); } catch (reason) { setError((reason as Error).message); } }
   async function createUser(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError("");
     try { await api("/users", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(event.currentTarget))) }); event.currentTarget.reset(); await load(); }
@@ -247,7 +304,7 @@ function AdminPage() {
     try { await api("/templates", { method: "POST", body: data }); event.currentTarget.reset(); await load(); }
     catch (reason) { setError((reason as Error).message); }
   }
-  return <section className="content-page"><header className="page-header"><div><p className="eyebrow">PARAMÈTRES PROTÉGÉS</p><h2>Administration</h2></div></header><div className="stat-grid"><div className="stat"><strong>{stats?.documents ?? "—"}</strong><span>documents juridiques</span></div><div className="stat"><strong>{stats?.versions ?? "—"}</strong><span>versions conservées</span></div></div><div className="admin-grid"><div className="panel"><h3>Base juridique</h3><p className="muted">Récupère les codes prioritaires et les nouvelles décisions pertinentes depuis les API officielles.</p><button className="primary" onClick={sync} disabled={job?.status === "queued" || job?.status === "running"}><RefreshCw className={job?.status === "running" ? "spin" : ""} size={16} /> Mettre à jour la base juridique</button>{job && <p>État : {job.status} · {job.progress}%</p>}</div><div className="panel"><h3>Ajouter un utilisateur</h3><form className="stack-form" onSubmit={createUser}><input name="display_name" placeholder="Nom affiché" required /><input name="username" placeholder="identifiant" required /><input name="password" type="password" minLength={12} placeholder="Mot de passe initial" required /><select name="role"><option value="user">Utilisateur</option><option value="admin">Administrateur</option></select><button className="primary" type="submit">Créer le compte</button></form><p className="muted mini-list">{users.map((item) => `${item.display_name} (${item.role})`).join(" · ")}</p></div><div className="panel"><h3>Ajouter un canevas Word</h3><form className="stack-form" onSubmit={uploadTemplate}><input name="name" placeholder="Nom du canevas" required /><input name="version" defaultValue="1" placeholder="Version" /><input name="file" type="file" accept=".docx" required /><textarea name="field_mapping_json" defaultValue={'{"objet":"{{objet}}","corps":"tag:corps"}'} rows={4} aria-label="Mapping des champs" /><small className="muted">Cibles acceptées : marqueur exact, <code>tag:nom</code> ou <code>bookmark:nom</code>.</small><button className="primary" type="submit"><Upload size={16} /> Importer le canevas</button></form><p className="muted mini-list">{templates.length ? templates.map((item) => `${item.name} v${item.version}`).join(" · ") : "Aucun canevas."}</p></div></div>{error && <p className="error admin-error">{error}</p>}</section>;
+  return <section className="content-page"><header className="page-header"><div><p className="eyebrow">PARAMÈTRES PROTÉGÉS</p><h2>Administration</h2></div></header><div className="stat-grid"><div className="stat"><strong>{stats?.documents ?? "—"}</strong><span>documents juridiques</span></div><div className="stat"><strong>{stats?.versions ?? "—"}</strong><span>versions conservées</span></div></div><div className="admin-grid"><div className="panel"><h3>Base juridique</h3><p className="muted">Récupère les codes prioritaires et les nouvelles décisions pertinentes depuis les API officielles.</p><button className="primary" onClick={() => void sync()} disabled={job?.status === "queued" || job?.status === "running"}><RefreshCw className={job?.status === "running" ? "spin" : ""} size={16} /> Mettre à jour la base juridique</button><button className="quiet-button" onClick={() => void sync(["historical_administrative"])} disabled={job?.status === "queued" || job?.status === "running"}>Importer l’historique RH depuis 2007</button>{job && <p>État : {job.status} · {job.progress}%</p>}</div><div className="panel"><h3>Ajouter un utilisateur</h3><form className="stack-form" onSubmit={createUser}><input name="display_name" placeholder="Nom affiché" required /><input name="username" placeholder="identifiant" required /><input name="password" type="password" minLength={12} placeholder="Mot de passe initial" required /><select name="role"><option value="user">Utilisateur</option><option value="admin">Administrateur</option></select><button className="primary" type="submit">Créer le compte</button></form><p className="muted mini-list">{users.map((item) => `${item.display_name} (${item.role})`).join(" · ")}</p></div><div className="panel"><h3>Ajouter un canevas Word</h3><form className="stack-form" onSubmit={uploadTemplate}><input name="name" placeholder="Nom du canevas" required /><input name="version" defaultValue="1" placeholder="Version" /><input name="file" type="file" accept=".docx" required /><textarea name="field_mapping_json" defaultValue={'{"objet":"{{objet}}","corps":"tag:corps"}'} rows={4} aria-label="Mapping des champs" /><small className="muted">Cibles acceptées : marqueur exact, <code>tag:nom</code> ou <code>bookmark:nom</code>.</small><button className="primary" type="submit"><Upload size={16} /> Importer le canevas</button></form><p className="muted mini-list">{templates.length ? templates.map((item) => `${item.name} v${item.version}`).join(" · ") : "Aucun canevas."}</p></div></div>{error && <p className="error admin-error">{error}</p>}</section>;
 }
 
 export default function App() {

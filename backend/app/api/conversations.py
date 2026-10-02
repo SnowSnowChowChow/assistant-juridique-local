@@ -129,6 +129,28 @@ async def get_conversation(
     )
 
 
+@router.get("/{conversation_id}/active-job", response_model=JobView | None)
+async def get_active_conversation_job(
+    conversation_id: str,
+    context: AuthContext = Depends(authenticate),
+    db: AsyncSession = Depends(get_session),
+) -> JobView | None:
+    """Permet à l'interface de retrouver une génération après une navigation."""
+    await owned_conversation(db, conversation_id, context.user.id)
+    job = await db.scalar(
+        select(Job)
+        .where(
+            Job.owner_id == context.user.id,
+            Job.kind == "answer",
+            Job.status.in_(("queued", "running")),
+            Job.payload_json.contains(f'"conversation_id": "{conversation_id}"'),
+        )
+        .order_by(Job.created_at.desc())
+        .limit(1)
+    )
+    return JobView.model_validate(job) if job else None
+
+
 @router.patch("/{conversation_id}", response_model=ConversationView)
 async def update_conversation(
     conversation_id: str,
@@ -194,7 +216,9 @@ async def post_message(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Pièce jointe introuvable"
             )
     question = payload.content.strip()
-    db.add(Message(conversation_id=conversation.id, role="user", content=question))
+    user_message = Message(conversation_id=conversation.id, role="user", content=question)
+    db.add(user_message)
+    await db.flush()
     if conversation.title == "Nouvelle conversation":
         conversation.title = question[:80] + ("…" if len(question) > 80 else "")
     conversation.updated_at = utcnow()
@@ -205,6 +229,7 @@ async def post_message(
             {
                 "conversation_id": conversation.id,
                 "question": question,
+                "message_id": user_message.id,
                 "attachment_ids": payload.attachment_ids,
                 "analysis_mode": payload.analysis_mode,
                 "applicable_date": (
@@ -232,6 +257,31 @@ async def get_job(
     return JobView.model_validate(job)
 
 
+@jobs_router.post("/{job_id}/cancel", response_model=JobView)
+async def cancel_job(
+    job_id: str,
+    context: AuthContext = Depends(require_csrf),
+    db: AsyncSession = Depends(get_session),
+) -> JobView:
+    """Interrompt une génération appartenant à l'utilisateur courant."""
+    job = await db.scalar(select(Job).where(Job.id == job_id, Job.owner_id == context.user.id))
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tâche introuvable")
+    if job.kind != "answer":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Seules les générations de réponse peuvent être interrompues.",
+        )
+    if job.status in {"complete", "failed", "cancelled"}:
+        return JobView.model_validate(job)
+    job.status = "cancelled"
+    job.error = "Génération interrompue à la demande de l'utilisateur."
+    job.completed_at = utcnow()
+    await db.commit()
+    await db.refresh(job)
+    return JobView.model_validate(job)
+
+
 @jobs_router.get("/{job_id}/events")
 async def job_events(
     job_id: str, context: AuthContext = Depends(authenticate)
@@ -253,7 +303,7 @@ async def job_events(
                         "data": JobView.model_validate(job).model_dump_json(),
                     }
                     last_state = state
-                if job.status in {"complete", "failed"}:
+                if job.status in {"complete", "failed", "cancelled"}:
                     return
             await asyncio.sleep(0.5)
 

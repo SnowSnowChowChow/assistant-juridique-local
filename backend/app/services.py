@@ -7,8 +7,8 @@ from app.config import get_settings
 from app.documents import (
     ExtractorRegistry,
     OpenXmlTemplateRenderer,
-    WordPdfExporter,
     build_malware_scanner,
+    build_pdf_exporter,
 )
 from app.legal_sources import LegalSyncService, PisteClient
 from app.orchestration.agent import LegalAgent
@@ -36,7 +36,7 @@ class ServiceContainer:
         self.llm = LocalOpenAICompatibleLLM(settings)
         self.agent = LegalAgent(self.llm, self.retriever, self.files)
         self.templates = OpenXmlTemplateRenderer()
-        self.pdf = WordPdfExporter()
+        self.pdf = build_pdf_exporter(settings)
         self.word_lock = asyncio.Lock()
 
 

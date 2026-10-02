@@ -47,6 +47,10 @@ dev = [
 [tool.hatch.build.targets.wheel]
 packages = ["app"]
 
+[tool.uv]
+# Rebuild the installed application whenever its source changes, including in Docker.
+cache-keys = [{ file = "pyproject.toml" }, { file = "app/**/*.py" }]
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]

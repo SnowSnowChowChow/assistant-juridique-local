@@ -8,8 +8,9 @@
   chiffré pour permettre la recherche.
 - Les cookies de production sont `Secure`, `HttpOnly` pour la session et protégés par un jeton
   CSRF distinct. Les sessions sont stockées côté serveur et révocables.
-- Seuls les hôtes PISTE officiels sont autorisés par les connecteurs. Les requêtes de jurisprudence
-  sont dépersonnalisées avant de quitter la machine.
+- Seuls les hôtes PISTE officiels et le portail open data officiel de la justice administrative sont
+  autorisés par les connecteurs. Les requêtes de jurisprudence sont dépersonnalisées avant de quitter
+  la machine.
 - Les formats exécutables, fichiers polyglottes et documents Office avec macros sont refusés.
   Chaque import est en plus analysé par Microsoft Defender avant extraction et chiffrement. La
   désactivation de cet adaptateur est réservée aux tests automatisés explicitement isolés.

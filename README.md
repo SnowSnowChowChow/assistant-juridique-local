@@ -1,14 +1,16 @@
 # Assistant juridique local
 
-Application locale et multiutilisateur d'analyse juridique française : Qwen 3.8 27B via Ollama,
-RAG hybride,
-citations vérifiées, documents internes, canevas Word, PDF et veille PISTE.
+Application locale et multiutilisateur d'analyse juridique française : modèles Qwen via Ollama,
+recherche documentaire, citations reliées aux sources, documents internes, canevas Word,
+PDF et veille juridique. Les contrôles de citations ne constituent pas une validation du
+raisonnement juridique.
 
 ## État de cette livraison
 
 La première tranche verticale est exécutable. Elle comprend l'authentification avec rôles, le
 cloisonnement des conversations, la file persistante, la recherche FTS5 + Qdrant, l'ingestion de
-documents, les connecteurs Légifrance/Judilibre, la veille, les canevas DOCX et l'export Word/PDF.
+documents, les connecteurs Légifrance/Judilibre et justice administrative, la veille, les canevas
+DOCX et l'export Word/PDF.
 Le mode mock permet de valider toute l'application avant le téléchargement du modèle.
 
 ## Installation Windows
@@ -64,6 +66,32 @@ conserve uniquement le GGUF Q6_K par défaut et affiche son SHA-256. Le démarra
 Qwen si moins de 11 Gio de VRAM sont libres et réduit automatiquement le contexte à 16 384 tokens
 si moins de 14 500 Mio sont disponibles.
 
+## Reprise du projet et environnement Docker
+
+Le [plan d'action](docs/PLAN_ACTION.md) décrit les étapes et leurs critères de
+validation. Le [guide Docker](docs/DOCKER.md) prépare une instance isolée avec
+des volumes distincts ; le [guide de versionnement](docs/VERSIONNEMENT.md)
+décrit les branches, pull requests, tests et sauvegardes.
+
+Sur le poste préparé, l'instance Docker locale utilise réellement **Qwen 3.5 9B
+sur le GPU**, avec les modèles Windows montés en lecture seule. Ouvrir
+**http://127.0.0.1:8010**. Pour démarrer et arrêter cette instance :
+
+```powershell
+.\scripts\run-docker.ps1 -Action Start -Gpu
+.\scripts\run-docker.ps1 -Action Stop
+```
+
+Le [compte rendu des vérifications](docs/VERIFICATION.md) précise les essais
+réalisés et leurs limites. La recherche utilise encore l'index de test `hash` ;
+le corpus Linux est neuf et la collecte automatique reste désactivée. BGE,
+la reprise des données Windows, les appels authentifiés aux API et la recette
+juridique constituent les étapes suivantes du plan.
+
+Pour un nouveau clone, `docker.env.example` commence avec un modèle simulé,
+sans poids à télécharger ni collecte externe. Les documents métier, canevas,
+modèles et secrets restent hors de Git et des images.
+
 ## PISTE
 
 Après avoir activé Légifrance et Judilibre dans l'application PISTE de production :
@@ -73,7 +101,32 @@ Après avoir activé Légifrance et Judilibre dans l'application PISTE de produc
 ```
 
 Redémarrer ensuite l'application. Le bouton « Mettre à jour la base juridique » indexe les cinq
-codes prioritaires et les décisions Judilibre récentes correspondant aux thèmes configurés.
+codes prioritaires, les décisions Judilibre récentes et la justice administrative récente. Le bouton
+séparé « Importer l’historique RH depuis 2007 » lance le rattrapage historique ciblé.
+
+## Jurisprudence administrative automatique
+
+Le serveur synchronise automatiquement les archives XML officielles de la justice administrative
+(Conseil d'État, CAA et TA) au démarrage, puis toutes les 24 heures. Il ne dépend donc pas de PISTE
+pour cette source. Par défaut, il parcourt les six derniers mois et conserve au plus 500
+décisions pertinentes par archive ; les doublons sont ignorés à l'indexation.
+
+Adapter si nécessaire dans `.env` :
+
+```text
+LEGAL_ADMINISTRATIVE_JURISPRUDENCE_MONTHS=6
+LEGAL_ADMINISTRATIVE_JURISPRUDENCE_MAX_PER_ARCHIVE=500
+LEGAL_ADMINISTRATIVE_JURISPRUDENCE_SYNC_HOURS=24
+LEGAL_HISTORICAL_ADMINISTRATIVE_JURISPRUDENCE_SINCE=2007-01-01
+LEGAL_HISTORICAL_ADMINISTRATIVE_JURISPRUDENCE_MAX_PER_QUERY=500
+LEGAL_HISTORICAL_ADMINISTRATIVE_JURISPRUDENCE_MAX_TOTAL=10000
+```
+
+Le rattrapage historique interroge les fonds `CETAT` et `JURI` de l'API Légifrance. Il est
+volontairement plafonné à 10 000 décisions dédoublonnées : il couvre les thèmes utiles (notation,
+évaluation professionnelle, congés de longue maladie/durée, administration pénitentiaire,
+exécution des jugements, droit du travail, discrimination, harcèlement et licenciement), sans
+aspirer la base nationale entière. Les mises à jour ordinaires ne relancent pas ce rattrapage.
 
 ## Tests
 

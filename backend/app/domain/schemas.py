@@ -71,6 +71,7 @@ class MessageView(BaseModel):
     content: str
     status: str
     created_at: datetime
+    response_seconds: int | None = None
     sources: list[SourceView] = Field(default_factory=list)
 
 
@@ -82,7 +83,7 @@ class MessageCreate(BaseModel):
     content: str = Field(min_length=1, max_length=100_000)
     attachment_ids: list[str] = Field(default_factory=list, max_length=20)
     applicable_date: date | None = None
-    analysis_mode: Literal["fast", "deep"] = "fast"
+    analysis_mode: Literal["flash", "fast", "deep"] = "fast"
 
 
 class JobView(BaseModel):
@@ -159,8 +160,19 @@ class GeneratedDocumentView(BaseModel):
 
 
 class SyncRequest(BaseModel):
-    sources: list[Literal["legifrance", "judilibre", "justice_administrative"]] = Field(
-        default_factory=lambda: ["legifrance", "judilibre"]
+    sources: list[
+        Literal[
+            "legifrance",
+            "judilibre",
+            "justice_administrative",
+            "historical_administrative",
+        ]
+    ] = Field(
+        default_factory=lambda: [
+            "legifrance",
+            "judilibre",
+            "justice_administrative",
+        ]
     )
 
 

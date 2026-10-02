@@ -10,7 +10,6 @@ from sqlalchemy.orm import aliased
 from app.providers.interfaces import EmbeddingProvider, Evidence, Reranker, VectorStore
 from app.storage.models import LegalChunk, LegalDocument, LegalVersion
 
-
 FRENCH_STOP_WORDS = {
     "a", "au", "aux", "avec", "ce", "ces", "de", "des", "du", "en", "entre",
     "et", "la", "le", "les", "me", "moi", "parle", "pour", "que", "qui", "sur",
@@ -31,6 +30,15 @@ QUERY_EXPANSIONS = {
         "spéciales",
         "absence",
     ),
+    "cmo": ("congé", "maladie", "ordinaire"),
+    "citis": ("congé", "invalidité", "temporaire", "imputable", "service"),
+    "cittis": ("congé", "invalidité", "temporaire", "imputable", "service"),
+    "cgfp": ("code", "général", "fonction", "publique"),
+    "ps": ("personnel", "surveillance"),
+    "pfna": ("poste", "fixe", "non", "administratif", "surveillant", "détention"),
+    "pfda": ("poste", "fixe", "administratif", "surveillant"),
+    "det": ("détention", "surveillant", "nuit"),
+    "adm": ("officier", "pénitentiaire"),
 }
 
 

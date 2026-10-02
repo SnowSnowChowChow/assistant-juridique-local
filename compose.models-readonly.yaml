@@ -1,0 +1,11 @@
+# Optional override: use models already installed on the Windows host without downloading them.
+# Set OLLAMA_EXISTING_MODELS in .docker.env to an absolute host directory.
+services:
+  ollama:
+    environment:
+      OLLAMA_MODELS: /models
+    volumes:
+      - type: bind
+        source: ${OLLAMA_EXISTING_MODELS:?Set OLLAMA_EXISTING_MODELS to the existing models directory}
+        target: /models
+        read_only: true

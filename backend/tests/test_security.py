@@ -47,3 +47,12 @@ def test_citation_validator_rejects_uncited_legal_paragraph() -> None:
     assert not invalid
     assert "règle juridique substantielle" not in fail_closed(answer, sources)
     assert "source suffisamment fiable" in fail_closed(answer, sources)
+
+
+def test_citation_validator_handles_bold_section_headings() -> None:
+    sources = [Evidence(id="S1", title="Code", text="Texte")]
+    answer = "**Analyse de la situation**\n\nCette règle juridique substantielle est établie par le texte."
+    valid, invalid = validate_citations(answer, sources)
+    assert not valid
+    assert not invalid
+    assert "source suffisamment fiable" in fail_closed(answer, sources)

@@ -130,6 +130,10 @@ class BGEReranker(Reranker):
 class LocalOpenAICompatibleLLM(LLMProvider):
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
+        # Ollama est partagé par les modes Flash et approfondi. Une seule
+        # génération locale à la fois évite d'arrêter un modèle encore utilisé
+        # par une autre requête de cette instance.
+        self._ollama_request_lock = asyncio.Lock()
 
     async def complete(
         self,
@@ -138,23 +142,26 @@ class LocalOpenAICompatibleLLM(LLMProvider):
         tools: Sequence[ToolDefinition] = (),
         temperature: float = 0.1,
         thinking: bool | None = None,
+        model: str | None = None,
+        max_tokens: int | None = None,
     ) -> str:
         if self.settings.llm_base_url.startswith("mock://"):
             return self._mock(messages)
         if self._uses_ollama_native_api():
             return await self._complete_with_ollama(
-                messages, temperature=temperature, thinking=thinking
+                messages, temperature=temperature, thinking=thinking, model=model,
+                max_tokens=max_tokens,
             )
         endpoint = self.settings.llm_base_url.rstrip("/") + "/chat/completions"
         headers = {"Content-Type": "application/json"}
         if self.settings.llm_api_key:
             headers["Authorization"] = f"Bearer {self.settings.llm_api_key}"
         body: dict[str, Any] = {
-            "model": self.settings.llm_model,
+            "model": model or self.settings.llm_model,
             "messages": list(messages),
             "temperature": temperature,
             "stream": False,
-            "max_tokens": self.settings.llm_max_tokens,
+            "max_tokens": min(self.settings.llm_max_tokens, max_tokens) if max_tokens else self.settings.llm_max_tokens,
             "chat_template_kwargs": {
                 "enable_thinking": self.settings.llm_thinking if thinking is None else thinking
             },
@@ -186,7 +193,9 @@ class LocalOpenAICompatibleLLM(LLMProvider):
     def _uses_ollama_native_api(self) -> bool:
         """L'API OpenAI d'Ollama ne désactive pas le reasoning de certains Qwen GGUF."""
         parsed = urlparse(self.settings.llm_base_url)
-        return parsed.hostname in {"127.0.0.1", "localhost"} and parsed.port == 11434
+        return parsed.hostname in {
+            "127.0.0.1", "localhost", "ollama", "host.docker.internal"
+        } and parsed.port == 11434
 
     async def _complete_with_ollama(
         self,
@@ -194,11 +203,14 @@ class LocalOpenAICompatibleLLM(LLMProvider):
         *,
         temperature: float,
         thinking: bool | None,
+        model: str | None,
+        max_tokens: int | None,
     ) -> str:
         parsed = urlparse(self.settings.llm_base_url)
         endpoint = f"{parsed.scheme}://{parsed.netloc}/api/chat"
+        selected_model = model or self.settings.llm_model
         body = {
-            "model": self.settings.llm_model,
+            "model": selected_model,
             "messages": list(messages),
             "stream": False,
             "think": self.settings.llm_thinking if thinking is None else thinking,
@@ -210,18 +222,45 @@ class LocalOpenAICompatibleLLM(LLMProvider):
                 "num_ctx": self.settings.llm_context_size,
                 # Le mode rapide conserve une réponse confortable, sans autoriser
                 # une génération interminable pour une question courante.
-                "num_predict": (
+                "num_predict": min(max_tokens, self.settings.llm_max_tokens) if max_tokens else (
                     self.settings.llm_max_tokens
                     if (self.settings.llm_thinking if thinking is None else thinking)
                     else min(self.settings.llm_max_tokens, 2048)
                 ),
             },
         }
-        async with httpx.AsyncClient(timeout=self.settings.llm_timeout_seconds) as client:
-            response = await client.post(endpoint, json=body)
-            response.raise_for_status()
-            data = response.json()
+        async with self._ollama_request_lock:
+            async with httpx.AsyncClient(timeout=self.settings.llm_timeout_seconds) as client:
+                await self._unload_inactive_app_model(client, selected_model, endpoint)
+                response = await client.post(endpoint, json=body)
+                response.raise_for_status()
+                data = response.json()
         return str(data.get("message", {}).get("content") or "")
+
+    async def _unload_inactive_app_model(
+        self, client: httpx.AsyncClient, selected_model: str, chat_endpoint: str
+    ) -> None:
+        """Décharge uniquement l'autre modèle configuré par cette application."""
+        app_models = {self.settings.llm_model, self.settings.llm_flash_model}
+        if selected_model not in app_models:
+            return
+        inactive = app_models - {selected_model}
+        if not inactive:
+            return
+        base_url = chat_endpoint.rsplit("/api/chat", 1)[0]
+        response = await client.get(f"{base_url}/api/ps")
+        response.raise_for_status()
+        loaded = {
+            str(item.get("name") or item.get("model") or "")
+            for item in response.json().get("models", [])
+            if isinstance(item, dict)
+        }
+        for old_model in sorted(inactive & loaded):
+            unload = await client.post(
+                f"{base_url}/api/generate",
+                json={"model": old_model, "prompt": "", "stream": False, "keep_alive": 0},
+            )
+            unload.raise_for_status()
 
     def _mock(self, messages: Sequence[dict[str, Any]]) -> str:
         prompt = str(messages[-1].get("content", ""))
