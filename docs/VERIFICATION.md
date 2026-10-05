@@ -64,6 +64,26 @@ Le bilan de la première collecte automatique reste à constater : son démarrag
 
 Le guide [MISE_EN_SERVICE_DOCKER.md](MISE_EN_SERVICE_DOCKER.md) décrit le profil, la migration, la réindexation, les secrets et le retour arrière. L’installation Windows, l’ancien volume et l’image précédente sont préservés. L’accès Internet et les nouveaux canevas métier ne font pas partie de cette tranche.
 
+### Correctif d'affichage après le test utilisateur du 5 octobre
+
+Le compteur ajoutait deux heures au lancement : les horodatages UTC de SQLite
+étaient sérialisés sans fuseau et interprétés par le navigateur en heure locale.
+L'interface traite désormais les dates API sans fuseau comme UTC et recalcule
+le temps écoulé sur l'horloge réelle, y compris après une pause en arrière-plan.
+Les dates de dernière vérification et de dernière mise à jour utilisent la même
+conversion. Neuf tests frontend passent, dont une régression en Europe/Paris,
+et la compilation TypeScript/Vite réussit. L'image corrigée `semantic-dev` est
+construite ; les deux services restent arrêtés à la demande de l'utilisateur.
+Le prochain démarrage avec le script Docker utilisera cette image.
+
+Un essai réel sur le télétravail dans l'administration pénitentiaire a terminé en
+4 min 37 s. Huit des dix extraits retrouvés mentionnent le télétravail, mais
+aucun passage n'a été affiché par la sélection finale. Cela ne prouve pas
+l'absence de textes dans le corpus : l'origine précise du refus (sélection
+vide ou sortie rejetée) reste à diagnostiquer. La forte pression mémoire et
+le chargement à froid du 27B ont aussi été observés ; les délais de la recette
+avec modèles chargés ne constituent pas une garantie de délai au démarrage.
+
 ## Référence historique du 2 octobre 2026
 
 Les constats ci-dessous décrivent la fondation avant la reprise sémantique ; les mentions « à faire », `hash` ou « corpus Linux neuf » ne décrivent pas la copie en préparation du 5 octobre.

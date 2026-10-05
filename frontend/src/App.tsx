@@ -22,6 +22,7 @@ import ReactMarkdown from "react-markdown";
 import { matchPath, useLocation, useNavigate } from "react-router-dom";
 import { api, Conversation, ConversationDetail, CorpusStats, Job, OfficialSourcesStatus, User, watchJob } from "./api/client";
 import { formatFileSize, parseTemplateFields } from "./features/documents";
+import { elapsedJobSeconds, utcTimestampMillis } from "./features/jobTime";
 
 type Page = "chat" | "documents" | "watch" | "admin";
 type AnalysisMode = "flash" | "fast" | "deep";
@@ -106,6 +107,7 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
   const endRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const watchStopRef = useRef<(() => void) | null>(null);
+  const jobCreatedAtRef = useRef<string | null>(null);
   useEffect(() => {
     void api<typeof runtimeMode>("/health/ready").then(setRuntimeMode).catch(() => undefined);
   }, []);
@@ -121,8 +123,8 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
   const trackJob = useCallback((job: Job) => {
     stopTracking();
     setActiveJobId(job.id); setBusy(true); setProgress(job.progress);
-    const startedAt = job.created_at ? new Date(job.created_at).getTime() : Date.now();
-    setElapsedSeconds(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    jobCreatedAtRef.current = job.created_at ?? null;
+    setElapsedSeconds(elapsedJobSeconds(job.created_at));
     watchStopRef.current = watchJob(job.id, (update) => {
       setProgress(update.progress);
       if (update.status === "complete") {
@@ -151,7 +153,7 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [detail, busy]);
   useEffect(() => {
     if (!busy) { setElapsedSeconds(0); return; }
-    const timer = window.setInterval(() => setElapsedSeconds((value) => value + 1), 1000);
+    const timer = window.setInterval(() => setElapsedSeconds(elapsedJobSeconds(jobCreatedAtRef.current)), 1000);
     return () => window.clearInterval(timer);
   }, [busy]);
 
@@ -172,7 +174,8 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
   async function send(event: FormEvent) {
     event.preventDefault();
     if (!activeId || !question.trim() || busy) return;
-    setError(""); setBusy(true); setProgress(0);
+    jobCreatedAtRef.current = null;
+    setElapsedSeconds(0); setError(""); setBusy(true); setProgress(0);
     try {
       const job = await api<Job>(`/conversations/${activeId}/messages`, {
         method: "POST",
@@ -344,8 +347,8 @@ function AdminPage() {
           <h4>{source.label}</h4>
           <span className={`source-state ${source.connection.validated === true ? "status-success" : "status-warning"}`}>{!source.connection.configured ? "Identifiants absents" : source.connection.validated === true ? "Accès vérifié" : source.connection.validated === false ? "Accès refusé ou indisponible" : "Accès à vérifier"}</span>
           <p>{source.id === "historical_administrative" ? "Import manuel uniquement" : source.automatic ? `Mise à jour toutes les ${sourceStatus.interval_hours} heures` : "Mise à jour automatique désactivée"}</p>
-          <p>Dernière vérification d’accès : {source.connection.checked_at ? new Date(source.connection.checked_at).toLocaleString("fr-FR") : "aucune depuis le démarrage"}</p>
-          <p>Dernière mise à jour complète : {source.last_complete_at ? new Date(source.last_complete_at).toLocaleString("fr-FR") : "aucune enregistrée"}</p>
+          <p>Dernière vérification d’accès : {source.connection.checked_at ? new Date(utcTimestampMillis(source.connection.checked_at)).toLocaleString("fr-FR") : "aucune depuis le démarrage"}</p>
+          <p>Dernière mise à jour complète : {source.last_complete_at ? new Date(utcTimestampMillis(source.last_complete_at)).toLocaleString("fr-FR") : "aucune enregistrée"}</p>
           {source.last_run && <p>Dernière tentative : {({ complete: "terminée", partial: "partielle", failed: "en échec", running: "en cours", queued: "en attente" } as Record<string, string>)[source.last_run.status] ?? source.last_run.status} · {source.last_run.texts_added + source.last_run.cases_added} ajouts, {source.last_run.texts_modified} modifications</p>}
           {source.connection.error && <p className="error">{source.connection.error}</p>}
           {source.last_run && source.last_run.errors.length > 0 && <details><summary>{source.last_run.errors.length} erreur(s) de mise à jour</summary><ul>{source.last_run.errors.map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
