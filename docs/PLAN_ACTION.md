@@ -1,28 +1,51 @@
 # Plan d’action — RAG juridique du service
 
-État de référence : 2 octobre 2026. Ce document distingue les fonctions déjà présentes dans le code, les validations encore nécessaires et les évolutions à réaliser. Un lot n’est terminé que lorsque ses critères d’acceptation sont vérifiés.
+État actualisé : 5 octobre 2026. Ce document distingue les fonctions présentes,
+les contrôles effectivement réussis et les évolutions à réaliser. Un lot n'est
+terminé que lorsque ses critères d'acceptation sont vérifiés.
 
 ## Point de reprise du 5 octobre
 
-La tranche « corpus Docker » traite la migration sélective des 319 documents,
-la recherche BGE-M3 CPU, les profils d’index, les dates de validité inconnues,
-les connexions PISTE, la programmation séquentielle des trois sources et les
-états de l’administration. L’ancien volume, les données Windows et le code
-antérieur restent conservés. Les résultats effectivement vérifiés figurent
+La tranche « corpus Docker » a conservé **319 documents, 320 versions et un
+canevas à quatre champs**, sans reprendre les comptes ou conversations. La
+reconstruction BGE-M3 CPU est terminée : **18 988 passages**, avec comparaison
+exacte des **13 104 318 caractères** conservés. Les deux accès authentifiés
+PISTE ont réussi. La programmation séquentielle des trois sources et leurs
+états administrateur sont activés. Le premier passage Légifrance a réellement
+démarré ; sa collecte n'est pas encore déclarée terminée. L'ancien volume, les données Windows et le
+code antérieur restent conservés. Les résultats vérifiés figurent
 dans [VERIFICATION.md](VERIFICATION.md) ; le guide
 [MISE_EN_SERVICE_DOCKER.md](MISE_EN_SERVICE_DOCKER.md) donne les commandes.
 
-Les tableaux et lots ci-dessous décrivent le point de départ du 2 octobre et
-les objectifs du produit. Ils ne remplacent pas le constat courant. Restent
-distincts de cette tranche : publication Internet, enrichissement documentaire
-au-delà des fonds ciblés, recherche de jurisprudence à la demande, nouveaux
-canevas métier et recette avec cinq utilisateurs.
+Deux recettes de six questions RH ont révélé des erreurs matérielles dans
+l'analyse libre. **Cet usage reste bloqué pour une validation juridique.** La
+version Docker livrée utilise `ANSWER_MODE=documentary` : requête courte
+et choix d'identifiants par le modèle, passages complets rendus par le serveur,
+clarifications fixes et aucun texte juridique libre du modèle. La construction,
+la recette documentaire et la bascule sur **http://127.0.0.1:8010** sont vérifiées.
+Les six essais avec le 27B restituent exactement les sources : quatre thèmes
+fournissent des passages utiles, deux produisent une abstention explicite.
+Le courrier automatique depuis le chat est inhibé ; le canevas manuel
+de Documents reste disponible.
+
+Les lots décrivent les objectifs du produit, pas une demande d'exécuter toutes
+les évolutions immédiatement. Restent distincts de cette tranche : publication
+Internet, enrichissement au-delà des fonds ciblés, recherche de jurisprudence
+à la demande, nouveaux canevas métier et recette avec cinq utilisateurs.
 
 ## Objectif
 
-Fournir à cinq utilisateurs au maximum un assistant qui retrouve des textes officiels et des jurisprudences pertinentes, explique les règles applicables à une situation et prépare des projets de courriers dans des canevas définis par le service.
+Fournir progressivement à cinq utilisateurs au maximum un assistant qui
+retrouve des textes officiels et des jurisprudences, puis aide à préparer une
+analyse et des courriers dans les canevas du service après les validations
+nécessaires. La première étape actuelle est documentaire : elle expose les
+passages et leurs références, sans conclure automatiquement sur un dossier.
 
-Le modèle local rédige à partir des passages retrouvés. Il n’a pas besoin de charger toute la base documentaire dans la mémoire du GPU. La fiabilité dépend surtout du corpus, des dates des textes, de la qualité de la recherche et du lien entre chaque conclusion et ses sources.
+Le modèle local n'a pas besoin de charger toute la base dans la mémoire du GPU.
+La fiabilité dépend du corpus, des dates et de la qualité de la recherche. En
+mode documentaire, les textes affichés viennent du stockage serveur ; le choix
+du modèle peut rester incomplet ou hors sujet. `ANSWER_MODE=analysis` conserve
+l'analyse libre expérimentale, défaut de l'installation Windows existante.
 
 L’application doit aider à préparer une décision et un courrier. La présence de citations ne constitue pas, à elle seule, une validation juridique. Les projets destinés à être signés restent relus par la personne compétente, avec les faits et pièces du dossier.
 
@@ -32,22 +55,29 @@ L’application doit aider à préparer une décision et un courrier. La présen
 |---|---|---|
 | Machine locale | GPU NVIDIA RTX 2000 Ada, 16 Go de mémoire GPU ; 32 Go de RAM ; processeur Intel Core i5-14500. | Choix du modèle et de la taille de contexte à partir des mesures locales, puis d’essais sur des cas métier. Ne pas promettre cinq générations simultanées. |
 | Architecture | API, comptes, conversations, ingestion, recherche, modèle et génération Word sont séparés en modules. | Conserver ce socle ; reprendre les parties documentaires et juridiques qui limitent la qualité. |
-| Recherche | Recherche par mots et vecteurs, puis reclassement des passages. Le fournisseur actuellement configuré est `hash`, prévu pour les essais. BGE-M3 et un modèle de reclassement sont disponibles dans le code et utilisent le CPU. | Installer et valider les modèles réels de recherche, puis reconstruire un index cohérent. |
-| Sources officielles | Connecteurs Légifrance, Judilibre et archives de la justice administrative. Synchronisation de cinq codes prioritaires et de décisions ciblées. | Valider les accès réels, la couverture utile au service, la pagination et le suivi des erreurs. |
-| PISTE | L’application montrée par l’utilisateur est activée, validée, en production, avec les souscriptions Légifrance et Judilibre. Le fichier local `data/secrets/piste.dpapi` existe. | Le contenu utilisable et la validité des credentials n’ont pas été confirmés par un appel authentifié. Le fichier DPAPI doit être chargé par le compte Windows approprié ; il ne peut pas être repris tel quel par un conteneur Linux. |
-| Planification | La justice administrative dispose d’une tâche automatique. Les mises à jour Légifrance/Judilibre et le rattrapage historique sont déclenchés par l’administrateur. | Programmer les autres sources et rendre leur état visible. Le rattrapage depuis 2007 reste ciblé et plafonné, avec des budgets distincts selon les fonds. |
-| Réponses | Le code demande des précisions, fournit des passages au modèle et contrôle les identifiants de citations. | La recherche se fait aujourd’hui dans le corpus déjà importé. Le contrôle des citations ne vérifie pas que le raisonnement est démontré par les extraits. |
-| Canevas | Import de DOCX et remplissage de marqueurs, contrôles de contenu ou signets ; canevas de courrier avocat présent. | L’export depuis le chat utilise actuellement une réponse entière et certains champs fixes. Construire le remplissage contrôlé de plusieurs canevas métier. |
-| Tests | Trois tests frontend passent. L’image Docker de test embarquant les sources obtient 63 tests backend réussis et un test ignoré en 8,47 secondes, sans montage de code ni ajout de `PYTHONPATH`. Les tests de l’interface Ollama sont inclus. | Le test ignoré concerne Word COM sur Windows. Les essais avec modèle simulé ne prouvent pas la qualité juridique. Compléter par des évaluations sur des cas métier et une inspection des fichiers réellement produits. |
-| Docker | Docker Desktop utilise un moteur Linux actif. L’image `runtime-core` est construite ; l’application recréée répond localement sur `http://127.0.0.1:8010`, avec disponibilité confirmée et modèle local. Le conteneur utilise un corpus Linux neuf. | La reprise du corpus, des canevas et des clés Windows demande une migration distincte, sur copie. Les accès PISTE sont non configurés dans cette instance Linux. |
-| GPU dans Docker | La RTX 2000 Ada est détectée avec 16 380 Mio. Ollama charge `qwen3.5:9b` à 100 % sur le GPU avec un contexte configuré de 32 768. Une génération réelle produit la phrase de test attendue. | L’essai court à froid dure 74,1 secondes, dont environ 54 secondes de chargement. Ce résultat ne mesure pas encore les délais sur un dossier juridique ni cinq utilisateurs. |
-| PDF sous Linux | LibreOffice convertit un DOCX fictif en PDF d’une page et de 14 542 octets ; le texte est contrôlé avec PyMuPDF. | La conversion technique est vérifiée. Le rendu visuel des canevas institutionnels et sa fidélité à Word restent à inspecter. |
-| GitHub | Le dépôt privé existant [SnowSnowChowChow/assistant-juridique-local](https://github.com/SnowSnowChowChow/assistant-juridique-local) est confirmé. La branche `codex/docker-clean-foundation` est publiée et la [demande de fusion nº 1](https://github.com/SnowSnowChowChow/assistant-juridique-local/pull/1) est créée. | Contrôler le contenu avant chaque push ; les données, mots de passe, clés et pièces restent hors du dépôt. |
+| Recherche | BGE-M3 et reranker sur CPU, révisions épinglées et profil d'index explicite. Reconstruction réelle terminée : 18 988 passages. Comparaison intégrale : 13 104 318 caractères exacts. | Vérifier le rappel et la pertinence sur les cas métier ; une copie fidèle du corpus ne prouve pas que les bonnes sources sont retrouvées. |
+| Sources officielles | Connecteurs Légifrance, Judilibre et archives de la justice administrative. Corpus repris : 319 documents, 320 versions, dont cinq codes prioritaires et des décisions ciblées. | Compléter les textes utiles : dispositions CJA autour de L. 911 absentes, décrets et règles de report des congés incomplets. Ne pas annoncer une couverture exhaustive. |
+| PISTE | Application validée en production et souscrite aux deux API. Les appels authentifiés Légifrance et Judilibre ont réussi. Export Docker protégé ; fichier DPAPI Windows original préservé. | Suivre quotas, droits et échecs dans la durée. Une vérification d'accès ne prouve pas la couverture complète du corpus. |
+| Planification | Programmation séquentielle des trois sources toutes les 24 heures activée. Premier passage Légifrance observé en cours au démarrage. | Constater les résultats et erreurs des collectes, sans annoncer leur achèvement. Le rattrapage historique depuis 2007 reste manuel, ciblé et plafonné. |
+| Réponses | Deux recettes 9B et deux réponses comparées avec le 27B en analyse libre ont révélé des erreurs matérielles. Mode documentaire vérifié sur six thèmes : sources exactes côté serveur, quatre sélections utiles et deux abstentions. | Améliorer le rappel et la couverture. Le mode libre `analysis` reste expérimental et non validé juridiquement ; le choix d'une source ne prouve pas son applicabilité. |
+| Canevas | Un canevas DOCX repris, avec quatre champs et remplissage manuel dans Documents. Le courrier automatique depuis le chat est inhibé en mode documentaire. | Date originale fixe du 28/02/2025 ; corps long susceptible de créer une page blanche. Corriger ou contrôler avant transmission, puis construire les champs métier supplémentaires. |
+| Tests | Image finale : 201 tests backend réussis, un ignoré ; trois tests frontend et compilation réussis. Corpus, GPU, API, six recherches réelles et export PDF contrôlés séparément. | Revue visuelle complète du navigateur et essai à cinq utilisateurs à mener. Les tests structurels et identifiants de citation ne valident pas une analyse juridique. |
+| Docker | Image finale construite, nouveau volume vérifié et service basculé sur 8010. Index prêt, zéro ancien compte ou conversation, canevas présent et sauvegarde protégée. | Créer le nouvel administrateur sur l'écran initial. La validation de l'interface couvre HTTP et compilation ; pas de revue visuelle complète du navigateur. |
+| GPU dans Docker | Le modèle installé `hf.co/unsloth/Qwen3.8-27B-GGUF:UD-IQ3_S` est chargé à 100 % sur la RTX 2000 Ada : environ 14 250 sur 16 380 Mio, contexte 32 768. Il prépare la requête courte et choisit les passages ; BGE-M3 et reranker restent sur CPU. Le 9B demeure configuré pour le mode Flash expérimental. | Six recherches documentaires réelles : environ 32 à 63 secondes, une seule génération active. Charge de cinq utilisateurs non mesurée ; analyses libres non qualifiées. |
+| PDF sous Linux | LibreOffice convertit les DOCX ; contrôle technique et revue de canevas réalisés sur des exemples. | La fidélité à Word dépend du canevas et du contenu. La date originale et la page blanche sur corps long restent des limites à traiter. |
+| GitHub | Dépôt privé [SnowSnowChowChow/assistant-juridique-local](https://github.com/SnowSnowChowChow/assistant-juridique-local). [PR nº 1](https://github.com/SnowSnowChowChow/assistant-juridique-local/pull/1) pour la fondation et [PR nº 2](https://github.com/SnowSnowChowChow/assistant-juridique-local/pull/2) basée sur cette fondation. Version de développement `v0.2.0-rag-dev`. | Aucune fusion. Données, clés et pièces restent hors du dépôt. |
 | Accès distant | La box présente une IPv4 publique et une fonction de redirection de ports. | Les connexions entrantes, le HTTPS public et les IP professionnelles autorisées ne sont pas validés. La publication Internet constitue un lot ultérieur. |
 
 Ces constats reposent notamment sur les modules [services](../backend/app/services.py), [recherche](../backend/app/rag/retrieval.py), [synchronisation](../backend/app/legal_sources/sync.py), [agent](../backend/app/orchestration/agent.py), [citations](../backend/app/orchestration/citations.py) et [génération Word](../backend/app/jobs/runner.py).
 
-Le nettoyage a porté sur douze cibles de caches ou fichiers temporaires. Une sauvegarde se trouve dans `data/backups/20261002-163618`. Le corpus Windows et les fichiers DPAPI ont été préservés. Le démarrage Docker ne constitue pas encore une migration de ces données ni une publication Internet. Les contrôles réalisés et leurs limites figurent dans [VERIFICATION.md](VERIFICATION.md).
+Le nettoyage initial a porté sur douze cibles ; sa sauvegarde reste dans
+`data/backups/20261002-163618`. Le corpus Windows et les fichiers DPAPI sont
+préservés. La copie Docker est sauvegardée dans
+`data/backups/docker-20261005-143349/volume.tar.gz` : **103198539 octets**, SHA-256
+`d12896d0fc3b41f46a2bfc96bb7aacdd41c7a5740a29b9cbc4d8e7b4db4af46a`.
+Cette archive protégée contient aussi la clé Linux. Aucune publication Internet
+n'est réalisée. Les contrôles et leurs limites figurent dans
+[VERIFICATION.md](VERIFICATION.md).
 
 ## Ordre de réalisation
 
@@ -55,7 +85,11 @@ Le nettoyage a porté sur douze cibles de caches ou fichiers temporaires. Une sa
 
 **But :** disposer d’une base de travail sauvegardée et d’un conteneur de développement qui ne risque pas d’altérer les données actuelles.
 
-**État : fondation technique réalisée ; migration et recette métier à poursuivre.** Sauvegarde, nettoyage ciblé, moteur Docker Linux, construction `runtime-core`, démarrage local, génération réelle sur GPU, conversion PDF technique, dépôt privé et demande de fusion sont réalisés. La migration des données Windows et le contrôle visuel des canevas restent à traiter. Les contrôles effectués ne valent pas encore validation du lot juridique ou de l’usage à cinq utilisateurs.
+**État : fondation, migration sélective et mise en service documentaire réalisées.**
+Sauvegardes, nettoyage ciblé, moteur Linux, GPU, export PDF, corpus et canevas
+repris sont contrôlés. La construction, la recette documentaire sur six thèmes
+et la bascule sur 8010 sont vérifiées. Les
+limites du canevas et l'usage à cinq utilisateurs restent à traiter.
 
 Actions :
 
@@ -73,6 +107,11 @@ Actions :
 ### Lot 1 — Mettre la recherche réelle en service
 
 **But :** retrouver des passages utiles même lorsque la question n’emploie pas les mots exacts du texte.
+
+**État : index réel reconstruit et conservation vérifiée ; pertinence à
+compléter.** Le corpus stocké est intégralement repris, sans que cela le rende
+exhaustif pour les six thèmes. Les recettes ont montré des sources absentes ou
+hors sujet ; poursuivre l'évaluation du rappel avant les conclusions métier.
 
 Actions :
 
@@ -104,6 +143,10 @@ Actions :
 
 **But :** maintenir le corpus sans clic quotidien et savoir exactement ce qui a été mis à jour.
 
+**État : accès PISTE vérifiés, programmation activée et premier passage réel
+Légifrance démarré.** La première collecte reste en cours au contrôle de
+mise en service ; les états de chaque source indiquent ses résultats et erreurs.
+
 Actions :
 
 - Confirmer séparément l’accès authentifié à Légifrance et à Judilibre, avec credentials conservés côté serveur. Vérifier les droits et limites de consommation de l’application PISTE.
@@ -133,6 +176,12 @@ Actions :
 
 **But :** rendre les conclusions vérifiables et distinguer faits établis, conditions et points manquants.
 
+**État : analyse libre non validée.** Deux recettes ont trouvé des erreurs
+matérielles. La reprise minimale est le mode documentaire sans conclusion
+générée : préserver les conditions dans les passages complets, leurs dates et
+les réserves. Réouvrir ce lot d'analyse seulement avec une couverture utile et
+des évaluations démontrant le soutien des affirmations.
+
 Actions :
 
 - Séparer recherche, sélection des preuves et rédaction. Relier les affirmations importantes à un extrait et à une référence identifiés.
@@ -146,6 +195,10 @@ Actions :
 ### Lot 6 — Remplir précisément les canevas de courriers
 
 **But :** obtenir un projet DOCX utilisable, avec les bons champs et une présentation conservée.
+
+**État : canevas manuel à quatre champs disponible.** Le chat documentaire ne
+rédige pas de courrier automatique. La date du 28/02/2025 et la page blanche
+possible sur un corps long restent à traiter avant un usage de transmission.
 
 Actions :
 
@@ -189,7 +242,14 @@ Actions :
 
 ## Première version utilisable
 
-La première version réaliste utilise un périmètre documentaire annoncé, une recherche réelle sur un index cohérent, des références contrôlables et un petit ensemble de cas métier évalués. Elle inclut un ou deux canevas relus, des comptes personnels et une file d’attente. Elle fonctionne d’abord en local ; les sources dont l’automatisation n’est pas encore validée gardent un déclenchement explicite et un état visible.
+La première version réaliste est **documentaire et locale** : périmètre annoncé,
+recherche BGE sur index cohérent, passages complets avec références, dates et
+réserves. Le modèle ne fournit ni analyse libre ni courrier juridique
+automatique. Un canevas peut être rempli manuellement avec des champs connus,
+après contrôle de sa date et de sa pagination. Les comptes personnels et la
+file sont disponibles ; l'essai à cinq utilisateurs reste à mener. Les sources
+dont l'automatisation n'est pas validée gardent un déclenchement explicite et
+un état visible.
 
 Cette version peut ensuite être enrichie par la recherche de jurisprudence à la demande, d’autres sources et d’autres canevas. Elle ne doit pas être présentée comme exhaustive ni comme un système qui valide seul les décisions administratives.
 
@@ -197,4 +257,10 @@ Cette version peut ensuite être enrichie par la recherche de jurisprudence à l
 
 Chaque lot donne lieu à une branche, un changement relisible et une validation adaptée. Les demandes de fusion indiquent le problème corrigé, le comportement obtenu, les vérifications réalisées et les limites restantes. Les changements de données ou d’index disposent d’une sauvegarde et d’un retour arrière avant leur activation.
 
-Les statuts à utiliser sont : **à faire**, **en cours**, **à vérifier** et **validé**. Aucun délai n’est fixé avant les premiers essais. Le prochain travail prioritaire après la préparation Docker/Git est le **lot 1 : recherche réelle, index versionné et réindexation contrôlée**.
+Les statuts sont : **à faire**, **en cours**, **à vérifier** et **validé**. Aucun
+délai n'est fixé sans mesure. La livraison documentaire locale est en service,
+avec sauvegarde et retour arrière conservés. Les prochaines priorités sont
+les lacunes du corpus, les dates
+et le rappel de recherche, les limites du canevas, puis la mesure à cinq
+utilisateurs. La recherche réelle et l'index versionné sont déjà en place ;
+l'analyse libre et l'accès Internet ne sont pas implicitement validés.
