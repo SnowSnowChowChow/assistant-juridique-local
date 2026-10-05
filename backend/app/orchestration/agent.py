@@ -117,6 +117,31 @@ un arrêt de travail ou un CMO à un CITIS. Présentez les conditions et vérifi
 pas un statut définitif à saisir sur les seuls faits rapportés."""
 
 
+def source_temporal_context(item: Evidence) -> str:
+    """Sépare une date de collecte des bornes d'application effectivement renseignées."""
+    metadata = item.metadata
+    collected = metadata.get("retrieved_at") or "non renseignée"
+    publication = metadata.get("publication_date") or "non renseignée"
+    publication_context = (
+        f"décision : {item.decision_date.isoformat()}"
+        if item.decision_date else f"publication : {publication}"
+    )
+    effective_from = metadata.get("effective_from") or "inconnue"
+    effective_to = metadata.get("effective_to") or "inconnue"
+    applicable_date = metadata.get("applicable_date") or "non précisée"
+    reference_date = metadata.get("reference_date") or applicable_date
+    applicability = (
+        "bornes temporelles renseignées et compatibles avec la date de référence"
+        if metadata.get("applicability_verified") is True
+        else "applicabilité historique non vérifiée"
+    )
+    return (
+        f"collecte : {collected} ; {publication_context} ; "
+        f"application du {effective_from} au {effective_to} ; "
+        f"date demandée : {applicable_date} ; date de référence : {reference_date} ; {applicability}"
+    )
+
+
 class LegalAgent:
     def __init__(
         self, llm: LLMProvider, retriever: HybridRetriever, files: EncryptedFileStore
@@ -217,6 +242,7 @@ class LegalAgent:
             + f" — type de source : {item.source_type}; catégorie : {item.metadata.get('category') or 'non renseignée'}"
             + (f" — {item.article}" if item.article else "")
             + (f" — version {item.metadata['version']}" if item.metadata.get("version") else "")
+            + " — " + source_temporal_context(item)
             + f"\n{item.text[:per_source_budget]}"
             + (
                 "\n[Extrait juridique tronqué pour respecter le budget de contexte.]"
@@ -229,6 +255,15 @@ class LegalAgent:
             f"Date d'applicabilité demandée : {applicable_date.isoformat()}."
             if applicable_date
             else "Aucune date historique explicite n'a été demandée."
+        )
+        date_instruction += (
+            " La date de version ou de récupération indique une collecte, jamais une entrée en vigueur. "
+            "Si l'applicabilité est inconnue, ne présentez pas l'extrait comme un texte établi à la date "
+            "demandée : indiquez que sa validité historique n'est pas vérifiée et qu'une version datée "
+            "doit être recherchée. Ne comblez pas cette lacune par une règle inventée. Une décision "
+            "postérieure à la date demandée ne pouvait pas être connue à cette date ; distinguez une "
+            "évolution ultérieure du droit applicable au moment des faits. Des bornes temporelles "
+            "compatibles ne valident pas, à elles seules, la conclusion juridique."
         )
         user_prompt = (
             f"Question :\n{question}\n\n{date_instruction}\n\n"

@@ -6,11 +6,8 @@
 .docker.env
 .docker.*.env
 tools
-.docker.*.env
-tools
-.docker.*.env
-.docker.*.env
 docker/secrets/*
+.secrets
 data
 models
 **/.venv

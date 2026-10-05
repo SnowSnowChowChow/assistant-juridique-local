@@ -76,8 +76,10 @@ class Settings(BaseSettings):
 
     embedding_provider: str = "hash"
     embedding_model: str = "BAAI/bge-m3"
+    embedding_revision: str = ""
     embedding_dimension: int = 1024
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
+    reranker_revision: str = ""
     qdrant_path: Path = Path("./data/qdrant")
 
     piste_client_id: str = ""
@@ -92,6 +94,7 @@ class Settings(BaseSettings):
     administrative_jurisprudence_max_per_archive: int = 500
     administrative_jurisprudence_sync_hours: int = 24
     automatic_source_sync: bool = True
+    source_sync_hours: int = 24
     historical_administrative_jurisprudence_since: date = date(2007, 1, 1)
     historical_administrative_jurisprudence_max_per_query: int = 500
     historical_administrative_jurisprudence_max_total: int = 10_000

@@ -1,4 +1,29 @@
-# Vérifications — fondation Docker et versionnement
+# Vérifications du RAG Docker
+
+## Reprise du 5 octobre 2026
+
+Cette étape importe le corpus dans un volume distinct, avec nouveaux comptes et historique vide. La bascule locale reste conditionnée à la reconstruction complète et aux six essais RH ci-dessous.
+
+| Contrôle | Résultat constaté | Limite |
+|---|---|---|
+| Sauvegarde SQLite | `data/backups/20261005-101857`, 319 documents, 320 versions, 18 680 passages. | Sauvegarde locale hors Git, inclut les écritures du journal WAL. |
+| Migration sélective réelle | 319 documents, 320 versions, 18 680 passages et 1 canevas dans `rag-juridique_app-data-semantic-20261005`. Empreintes concordantes, références conservées et zéro violation des clés étrangères. | Six fausses dates d’entrée en vigueur sont corrigées. Aucune autre donnée privée ni clé Windows reprise. |
+| Découpage du corpus réel | Reconstruction de tous les caractères stockés vérifiée sur les 320 versions. Nouveau compte attendu : 18 988 passages, tous au plus à 6 000 caractères. | Les séparateurs supprimés par l’ancien découpage ne peuvent pas être restaurés ; les caractères encore stockés sont conservés. |
+| Modèles CPU réels | BGE-M3 produit 8 vecteurs de dimension 1024 en 31,12 s, chargement inclus ; reranker classe 2 passages en 10,34 s, chargement inclus. PyTorch 2.14.1+cpu. Les deux modèles déclarent le périphérique CPU. | Ces mesures incluent un chargement et ne constituent pas la mesure des six cas RH. Révisions exactes dans le guide de reprise. |
+| API Légifrance réelle | OAuth et liste des codes réussis ; texte du CGFP récupéré, 2 073 089 caractères lors du contrôle. | Une connexion valide ne prouve pas l’exhaustivité du corpus ni l’absence de quota. |
+| API Judilibre réelle | Recherche puis `/decision` réussis ; texte intégral de 4 275 caractères récupéré. | OAuth seul suffit dans la configuration vérifiée ; KeyId absent. |
+| Secrets | Export DPAPI vers fichier serveur protégé : compte Windows, SYSTEM et Administrateurs seulement. Recherche des valeurs réelles dans 126 fichiers versionnables : zéro correspondance. | Le fichier Docker hôte est en clair ; répertoire ignoré par Git et exclu des images. |
+| Backend final | 109 tests réussis, 1 ignoré, dans l’image construite, sans mounts de code ni réseau ; 14,42 s. Ruff passe sur le code, tests et scripts de recette. | Test ignoré : Word COM Windows. Les doubles réseau ne remplacent pas les deux appels réels ci-dessus. |
+| Frontend | Trois tests réussis et compilation TypeScript/Vite réussie. | La recette visuelle de l’administration doit être consignée séparément. |
+| Canevas réel | Déchiffrement Linux, SHA original, nom, version 1 et quatre champs confirmés. Génération DOCX/PDF LibreOffice réelle ; sauts de ligne Word corrigés. | Le modèle conserve la date et le destinataire fixes de l’original. Un corps long fait déborder ses paragraphes vides en une page blanche ; ce défaut de capacité doit rester visible pour les futurs canevas métier. |
+| Reconstruction BGE complète | En cours dans un index séparé, publication après comptes concordants et commit SQLite. | Aucun changement du service 8010 tant que la reconstruction et sa vérification n’ont pas terminé. |
+| Six thèmes RH réels | Script de recette prêt, non encore exécuté. | Réponses et passages conservés localement pour revue ; leurs citations ne certifient pas leur justesse juridique. |
+
+Le guide [MISE_EN_SERVICE_DOCKER.md](MISE_EN_SERVICE_DOCKER.md) décrit le profil, la migration, la réindexation, les secrets et le retour arrière. L’installation Windows, l’ancien volume et l’image précédente sont préservés. L’accès Internet et les nouveaux canevas métier ne font pas partie de cette tranche.
+
+## Référence historique du 2 octobre 2026
+
+Les constats ci-dessous décrivent la fondation avant la reprise sémantique ; les mentions « à faire », `hash` ou « corpus Linux neuf » ne décrivent pas la copie en préparation du 5 octobre.
 
 État consigné le 2 octobre 2026. Ce document rapporte les vérifications réalisées pendant la préparation du projet. Il ne constitue ni un audit de sécurité complet ni une validation juridique des réponses.
 

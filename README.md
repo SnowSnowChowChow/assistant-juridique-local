@@ -13,6 +13,11 @@ documents, les connecteurs Légifrance/Judilibre et justice administrative, la v
 DOCX et l'export Word/PDF.
 Le mode mock permet de valider toute l'application avant le téléchargement du modèle.
 
+## Reprise sémantique du 5 octobre 2026
+
+La copie du corpus est importée dans un volume Docker distinct : 319 documents officiels, 320 versions et le canevas Word à quatre champs. Les comptes et conversations ne sont pas repris. La recherche BGE-M3 et le reclassement CPU, les profils d’index, les mises à jour officielles toutes les 24 heures et leurs états dans l’administration sont implémentés. La reconstruction réelle de l’index et les six essais RH précèdent la bascule du service local sur 8010.
+
+Voir le [guide de reprise et de retour arrière](docs/MISE_EN_SERVICE_DOCKER.md) et les [contrôles constatés](docs/VERIFICATION.md). L’installation Windows, le volume Docker précédent et les secrets restent conservés hors Git.
 ## Installation Windows
 
 Ouvrir PowerShell dans ce dossier :

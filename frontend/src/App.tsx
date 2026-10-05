@@ -20,7 +20,7 @@ import {
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { matchPath, useLocation, useNavigate } from "react-router-dom";
-import { api, Conversation, ConversationDetail, Job, User, watchJob } from "./api/client";
+import { api, Conversation, ConversationDetail, CorpusStats, Job, OfficialSourcesStatus, User, watchJob } from "./api/client";
 import { formatFileSize, parseTemplateFields } from "./features/documents";
 
 type Page = "chat" | "documents" | "watch" | "admin";
@@ -278,21 +278,34 @@ function WatchPage() {
 }
 
 function AdminPage() {
-  const [stats, setStats] = useState<{ documents: number; versions: number } | null>(null);
+  const [stats, setStats] = useState<CorpusStats | null>(null);
+  const [sourceStatus, setSourceStatus] = useState<OfficialSourcesStatus | null>(null);
+  const [checkingSources, setCheckingSources] = useState(false);
   const [users, setUsers] = useState<User[]>([]);
   const [templates, setTemplates] = useState<Array<{ id: string; name: string; version: string }>>([]);
   const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState("");
-  const load = async () => {
-    const [nextStats, nextUsers, nextTemplates] = await Promise.all([
-      api<typeof stats>("/admin/corpus"),
+  const load = useCallback(async () => {
+    const [nextStats, nextUsers, nextTemplates, nextSources] = await Promise.all([
+      api<CorpusStats>("/admin/corpus"),
       api<User[]>("/users"),
       api<typeof templates>("/templates"),
+      api<OfficialSourcesStatus>("/admin/sources"),
     ]);
-    setStats(nextStats); setUsers(nextUsers); setTemplates(nextTemplates);
-  };
-  useEffect(() => { void load(); }, []);
-  async function sync(sources = ["legifrance", "judilibre", "justice_administrative"]) { try { setError(""); const next = await api<Job>("/admin/sync", { method: "POST", body: JSON.stringify({ sources }) }); setJob(next); watchJob(next.id, (value) => { setJob(value); if (value.status === "complete") void load(); if (value.status === "failed") setError(value.error ?? "La synchronisation a échoué."); }); } catch (reason) { setError((reason as Error).message); } }
+    setStats(nextStats); setUsers(nextUsers); setTemplates(nextTemplates); setSourceStatus(nextSources);
+  }, []);
+  useEffect(() => {
+    void load().catch((reason: Error) => setError(reason.message));
+    const timer = window.setInterval(() => { void load().catch((reason: Error) => setError(reason.message)); }, 15000);
+    return () => window.clearInterval(timer);
+  }, [load]);
+  async function sync(sources = ["legifrance", "judilibre", "justice_administrative"]) { try { setError(""); const next = await api<Job>("/admin/sync", { method: "POST", body: JSON.stringify({ sources }) }); setJob(next); watchJob(next.id, (value) => { setJob(value); if (["complete", "failed"].includes(value.status)) void load(); if (value.status === "failed") setError(value.error ?? "La synchronisation a échoué."); }); } catch (reason) { setError((reason as Error).message); } }
+  async function checkSources() {
+    setCheckingSources(true); setError("");
+    try { setSourceStatus(await api<OfficialSourcesStatus>("/admin/sources/check", { method: "POST" })); }
+    catch (reason) { setError((reason as Error).message); }
+    finally { setCheckingSources(false); }
+  }
   async function createUser(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError("");
     try { await api("/users", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(event.currentTarget))) }); event.currentTarget.reset(); await load(); }
@@ -304,7 +317,41 @@ function AdminPage() {
     try { await api("/templates", { method: "POST", body: data }); event.currentTarget.reset(); await load(); }
     catch (reason) { setError((reason as Error).message); }
   }
-  return <section className="content-page"><header className="page-header"><div><p className="eyebrow">PARAMÈTRES PROTÉGÉS</p><h2>Administration</h2></div></header><div className="stat-grid"><div className="stat"><strong>{stats?.documents ?? "—"}</strong><span>documents juridiques</span></div><div className="stat"><strong>{stats?.versions ?? "—"}</strong><span>versions conservées</span></div></div><div className="admin-grid"><div className="panel"><h3>Base juridique</h3><p className="muted">Récupère les codes prioritaires et les nouvelles décisions pertinentes depuis les API officielles.</p><button className="primary" onClick={() => void sync()} disabled={job?.status === "queued" || job?.status === "running"}><RefreshCw className={job?.status === "running" ? "spin" : ""} size={16} /> Mettre à jour la base juridique</button><button className="quiet-button" onClick={() => void sync(["historical_administrative"])} disabled={job?.status === "queued" || job?.status === "running"}>Importer l’historique RH depuis 2007</button>{job && <p>État : {job.status} · {job.progress}%</p>}</div><div className="panel"><h3>Ajouter un utilisateur</h3><form className="stack-form" onSubmit={createUser}><input name="display_name" placeholder="Nom affiché" required /><input name="username" placeholder="identifiant" required /><input name="password" type="password" minLength={12} placeholder="Mot de passe initial" required /><select name="role"><option value="user">Utilisateur</option><option value="admin">Administrateur</option></select><button className="primary" type="submit">Créer le compte</button></form><p className="muted mini-list">{users.map((item) => `${item.display_name} (${item.role})`).join(" · ")}</p></div><div className="panel"><h3>Ajouter un canevas Word</h3><form className="stack-form" onSubmit={uploadTemplate}><input name="name" placeholder="Nom du canevas" required /><input name="version" defaultValue="1" placeholder="Version" /><input name="file" type="file" accept=".docx" required /><textarea name="field_mapping_json" defaultValue={'{"objet":"{{objet}}","corps":"tag:corps"}'} rows={4} aria-label="Mapping des champs" /><small className="muted">Cibles acceptées : marqueur exact, <code>tag:nom</code> ou <code>bookmark:nom</code>.</small><button className="primary" type="submit"><Upload size={16} /> Importer le canevas</button></form><p className="muted mini-list">{templates.length ? templates.map((item) => `${item.name} v${item.version}`).join(" · ") : "Aucun canevas."}</p></div></div>{error && <p className="error admin-error">{error}</p>}</section>;
+  return <section className="content-page">
+    <header className="page-header"><div><p className="eyebrow">PARAMÈTRES PROTÉGÉS</p><h2>Administration</h2></div></header>
+    <div className="stat-grid">
+      <div className="stat"><strong>{stats?.documents ?? "—"}</strong><span>documents juridiques</span></div>
+      <div className="stat"><strong>{stats?.versions ?? "—"}</strong><span>versions conservées</span></div>
+      <div className="stat"><strong>{stats?.indexed_chunks ?? "—"}</strong><span>passages indexés</span></div>
+    </div>
+    {stats && <div className={`panel index-status ${stats.semantic_ready ? "status-success" : "status-warning"}`}>
+      <h3>{stats.semantic_ready ? "Recherche documentaire prête" : stats.index.profile.provider === "hash" ? "Recherche encore en mode de test" : "Index documentaire à préparer"}</h3>
+      <p>{stats.semantic_ready ? "La recherche par le sens est active. Les sources retrouvées restent à vérifier avant une décision." : "La recherche par le sens ne peut pas encore être considérée comme prête. Vérifiez le corpus et reconstruisez l’index si nécessaire."}</p>
+      <details><summary>Détails de l’index</summary><p>Moteur : {stats.index.profile.provider} · État : {stats.index.state} · {stats.chunks} passages conservés</p><p>Profil : <code>{stats.profile_id}</code></p>{stats.index.reasons.map((reason) => <p key={reason}>{reason}</p>)}</details>
+    </div>}
+    <div className="panel source-monitor">
+      <div className="source-monitor-heading"><div><h3>Sources officielles</h3><p className="muted">Les identifiants configurés et les accès réellement vérifiés sont présentés séparément.</p></div><button className="quiet-button" onClick={() => void checkSources()} disabled={checkingSources}><RefreshCw size={16} className={checkingSources ? "spin" : ""} /> {checkingSources ? "Vérification…" : "Vérifier les accès"}</button></div>
+      {sourceStatus && <>
+        <p className="source-authentication">PISTE : {sourceStatus.authentication.configured ? "identifiants configurés" : "identifiants absents"} · Authentification : {sourceStatus.authentication.validated ? "vérifiée" : "non vérifiée"}. {sourceStatus.automatic_enabled ? `Mises à jour programmées toutes les ${sourceStatus.interval_hours} heures.` : "Mises à jour automatiques désactivées."}</p>
+        <div className="source-grid">{sourceStatus.sources.map((source) => <article className="source-status-card" key={source.id}>
+          <h4>{source.label}</h4>
+          <span className={`source-state ${source.connection.validated === true ? "status-success" : "status-warning"}`}>{!source.connection.configured ? "Identifiants absents" : source.connection.validated === true ? "Accès vérifié" : source.connection.validated === false ? "Accès refusé ou indisponible" : "Accès à vérifier"}</span>
+          <p>{source.id === "historical_administrative" ? "Import manuel uniquement" : source.automatic ? `Mise à jour toutes les ${sourceStatus.interval_hours} heures` : "Mise à jour automatique désactivée"}</p>
+          <p>Dernière vérification d’accès : {source.connection.checked_at ? new Date(source.connection.checked_at).toLocaleString("fr-FR") : "aucune depuis le démarrage"}</p>
+          <p>Dernière mise à jour complète : {source.last_complete_at ? new Date(source.last_complete_at).toLocaleString("fr-FR") : "aucune enregistrée"}</p>
+          {source.last_run && <p>Dernière tentative : {({ complete: "terminée", partial: "partielle", failed: "en échec", running: "en cours", queued: "en attente" } as Record<string, string>)[source.last_run.status] ?? source.last_run.status} · {source.last_run.texts_added + source.last_run.cases_added} ajouts, {source.last_run.texts_modified} modifications</p>}
+          {source.connection.error && <p className="error">{source.connection.error}</p>}
+          {source.last_run && source.last_run.errors.length > 0 && <details><summary>{source.last_run.errors.length} erreur(s) de mise à jour</summary><ul>{source.last_run.errors.map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
+        </article>)}</div>
+      </>}
+    </div>
+    <div className="admin-grid">
+      <div className="panel"><h3>Base juridique</h3><p className="muted">Récupère les codes prioritaires et les nouvelles décisions pertinentes depuis les API officielles. L’historique RH fait l’objet d’un import manuel séparé.</p><button className="primary" onClick={() => void sync()} disabled={job?.status === "queued" || job?.status === "running"}><RefreshCw className={job?.status === "running" ? "spin" : ""} size={16} /> Mettre à jour la base juridique</button><button className="quiet-button" onClick={() => void sync(["historical_administrative"])} disabled={job?.status === "queued" || job?.status === "running"}>Importer l’historique RH depuis 2007</button>{job && <p>État : {job.status} · {job.progress}%</p>}</div>
+      <div className="panel"><h3>Ajouter un utilisateur</h3><form className="stack-form" onSubmit={createUser}><input name="display_name" placeholder="Nom affiché" required /><input name="username" placeholder="identifiant" required /><input name="password" type="password" minLength={12} placeholder="Mot de passe initial" required /><select name="role"><option value="user">Utilisateur</option><option value="admin">Administrateur</option></select><button className="primary" type="submit">Créer le compte</button></form><p className="muted mini-list">{users.map((item) => `${item.display_name} (${item.role})`).join(" · ")}</p></div>
+      <div className="panel"><h3>Ajouter un canevas Word</h3><form className="stack-form" onSubmit={uploadTemplate}><input name="name" placeholder="Nom du canevas" required /><input name="version" defaultValue="1" placeholder="Version" /><input name="file" type="file" accept=".docx" required /><textarea name="field_mapping_json" defaultValue={'{"objet":"{{objet}}","corps":"tag:corps"}'} rows={4} aria-label="Mapping des champs" /><small className="muted">Cibles acceptées : marqueur exact, <code>tag:nom</code> ou <code>bookmark:nom</code>.</small><button className="primary" type="submit"><Upload size={16} /> Importer le canevas</button></form><p className="muted mini-list">{templates.length ? templates.map((item) => `${item.name} v${item.version}`).join(" · ") : "Aucun canevas."}</p></div>
+    </div>
+    {error && <p className="error admin-error">{error}</p>}
+  </section>;
 }
 
 export default function App() {

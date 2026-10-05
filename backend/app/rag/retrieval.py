@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, timezone
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -90,13 +90,13 @@ class HybridRetriever:
         selected_version = select(candidate_version.id).where(
             candidate_version.document_id == LegalDocument.id
         )
-        if applicable_date:
-            selected_version = selected_version.where(
-                (candidate_version.effective_from.is_(None))
-                | (candidate_version.effective_from <= applicable_date),
-                (candidate_version.effective_to.is_(None))
-                | (candidate_version.effective_to >= applicable_date),
-            )
+        reference_date = applicable_date or date.today()
+        selected_version = selected_version.where(
+            (candidate_version.effective_from.is_(None))
+            | (candidate_version.effective_from <= reference_date),
+            (candidate_version.effective_to.is_(None))
+            | (candidate_version.effective_to >= reference_date),
+        )
         selected_version = (
             selected_version.order_by(
                 candidate_version.effective_from.desc().nullslast(),
@@ -109,6 +109,14 @@ class HybridRetriever:
         rows = (await db.execute(stmt)).all()
         evidence: list[Evidence] = []
         for chunk, version, document in rows:
+            verified = bool(
+                version.effective_from is not None
+                and version.effective_to is not None
+                and version.effective_from <= reference_date <= version.effective_to
+            )
+            retrieved_at = version.retrieved_at
+            if retrieved_at is not None and retrieved_at.tzinfo is None:
+                retrieved_at = retrieved_at.replace(tzinfo=timezone.utc)
             evidence.append(
                 Evidence(
                     id=chunk.id,
@@ -117,6 +125,12 @@ class HybridRetriever:
                     source_url=document.source_url,
                     source_type=document.source,
                     article=chunk.article,
+                    decision_date=(
+                        version.publication_date if document.category.startswith("jurisprudence") else None
+                    ),
+                    decision_number=(
+                        document.number if document.category.startswith("jurisprudence") else None
+                    ),
                     score=fused.get(chunk.id, 0.0) * 60,
                     metadata={
                         "document_id": document.id,
@@ -127,6 +141,12 @@ class HybridRetriever:
                         "effective_to": (
                             version.effective_to.isoformat() if version.effective_to else None
                         ),
+                        "retrieved_at": retrieved_at.isoformat() if retrieved_at else None,
+                        "publication_date": version.publication_date.isoformat() if version.publication_date else None,
+                        "applicable_date": applicable_date.isoformat() if applicable_date else None,
+                        "reference_date": reference_date.isoformat(),
+                        "applicability_verified": verified,
+                        "applicability_status": "verified" if verified else "unknown",
                         "category": document.category,
                     },
                 )

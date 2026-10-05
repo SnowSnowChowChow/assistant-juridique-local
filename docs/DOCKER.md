@@ -31,6 +31,10 @@ L'index reste `hash`, le corpus Linux est neuf et la synchronisation automatique
 est désactivée. Le passage à BGE, les appels réels aux API et les canevas métier
 doivent encore être validés.
 
+## Reprise du corpus et recherche réelle
+
+Le profil BGE-M3, les secrets PISTE, la migration sélective, la reconstruction de tous les vecteurs et le retour arrière sont décrits dans [MISE_EN_SERVICE_DOCKER.md](MISE_EN_SERVICE_DOCKER.md). Les constats de la fondation ci-dessus datent du 2 octobre ; l’état courant est consigné dans [VERIFICATION.md](VERIFICATION.md).
+
 ## Prérequis
 
 - Docker Desktop avec des conteneurs Linux et le moteur WSL 2 sous Windows.
