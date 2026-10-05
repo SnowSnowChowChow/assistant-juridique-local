@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.providers.interfaces import EmbeddingProvider, VectorStore
 from app.rag.profile import CHUNK_OVERLAP, CHUNK_SIZE
-from app.storage.models import LegalChunk, LegalDocument, LegalVersion
+from app.storage.models import LegalChunk, LegalDocument, LegalVersion, new_id
 
 ARTICLE_RE = re.compile(r"(?im)^(article\s+(?:[A-Z]+\.?\s*)?[\dA-Z.-]+[^\n]*)$")
 logger = logging.getLogger(__name__)
@@ -61,17 +61,29 @@ class LegalIngestor:
             raise ValueError("Le document ne contient aucun texte à indexer.")
         digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
         document = None
-        new_document = False
-        if external_id:
-            document = await db.scalar(
-                select(LegalDocument).where(
-                    LegalDocument.external_id == external_id,
-                    LegalDocument.source == source,
+        # Un SyncRun peut déjà avoir des compteurs modifiés dans cette session.
+        # Les prélectures ne doivent pas déclencher leur UPDATE automatique.
+        with db.no_autoflush:
+            if external_id:
+                document = await db.scalar(
+                    select(LegalDocument).where(
+                        LegalDocument.external_id == external_id,
+                        LegalDocument.source == source,
+                    )
                 )
-            )
-        if document is None:
-            new_document = True
+            if document is not None:
+                existing = await db.scalar(
+                    select(LegalVersion).where(
+                        LegalVersion.document_id == document.id,
+                        LegalVersion.content_hash == digest,
+                    )
+                )
+                if existing:
+                    return IngestResult(document.id, existing.id, 0, unchanged=True, new_document=False)
+        new_document = document is None
+        if new_document:
             document = LegalDocument(
+                id=new_id(),
                 external_id=external_id,
                 title=title,
                 number=number,
@@ -80,17 +92,9 @@ class LegalIngestor:
                 source_url=source_url,
                 is_internal=is_internal,
             )
-            db.add(document)
-            await db.flush()
-        existing = await db.scalar(
-            select(LegalVersion).where(
-                LegalVersion.document_id == document.id,
-                LegalVersion.content_hash == digest,
-            )
-        )
-        if existing:
-            return IngestResult(document.id, existing.id, 0, unchanged=True, new_document=False)
+        assert document is not None
         version = LegalVersion(
+            id=new_id(),
             document_id=document.id,
             version_label=version_label,
             effective_from=effective_from,
@@ -98,48 +102,62 @@ class LegalIngestor:
             publication_date=publication_date,
             content_hash=digest,
         )
-        db.add(version)
-        await db.flush()
         chunks = self._chunk(title, normalized)
         rows: list[LegalChunk] = []
         for ordinal, (article, chunk_text) in enumerate(chunks):
             chunk = LegalChunk(
+                id=new_id(),
                 version_id=version.id,
                 title=title,
                 article=article,
                 content=chunk_text,
                 ordinal=ordinal,
             )
-            db.add(chunk)
-            rows.append(chunk)
-        await db.flush()
-        vectors = await self.embeddings.embed([chunk.content for chunk in rows])
-        for chunk in rows:
             chunk.vector_id = chunk.id
-            await db.execute(
-                text(
-                    "INSERT INTO legal_chunks_fts(chunk_id,title,article,content) "
-                    "VALUES (:id,:title,:article,:content)"
-                ),
+            rows.append(chunk)
+        # Aucun objet préparé n'est ajouté à la session avant la fin du calcul
+        # CPU. Les UUID sont déjà définitifs et serviront aussi dans Qdrant.
+        vectors: list[list[float]] = []
+        for start in range(0, len(rows), 8):
+            # Un appel BGE détient le verrou modèle pendant tout son encode.
+            # Des appels séparés permettent aux recherches interactives déjà
+            # en attente de prendre ce verrou entre deux lots de l'import.
+            batch = rows[start:start + 8]
+            encoded = await self.embeddings.embed([chunk.content for chunk in batch])
+            if len(encoded) != len(batch):
+                raise ValueError("Le fournisseur n'a pas calculé un vecteur par passage.")
+            vectors.extend(encoded)
+        vector_items = [
+            (chunk.id, vector, {"document_id": document.id, "version_id": version.id, "source": source})
+            for chunk, vector in zip(rows, vectors, strict=True)
+        ]
+        if any(len(vector) != self.embeddings.dimension for _, vector, _ in vector_items):
+            raise ValueError("La dimension des vecteurs calculés ne correspond pas au fournisseur.")
+        if new_document:
+            db.add(document)
+            await db.flush()
+        db.add(version)
+        await db.flush()
+        db.add_all(rows)
+        await db.flush()
+        await db.execute(
+            text(
+                "INSERT INTO legal_chunks_fts(chunk_id,title,article,content) "
+                "VALUES (:id,:title,:article,:content)"
+            ),
+            [
                 {
                     "id": chunk.id,
                     "title": chunk.title,
                     "article": chunk.article or "",
                     "content": chunk.content,
-                },
-            )
+                }
+                for chunk in rows
+            ],
+        )
         chunk_ids = [chunk.id for chunk in rows]
         try:
-            await self.vectors.upsert(
-                [
-                    (
-                        chunk.id,
-                        vector,
-                        {"document_id": document.id, "version_id": version.id, "source": source},
-                    )
-                    for chunk, vector in zip(rows, vectors, strict=True)
-                ]
-            )
+            await self.vectors.upsert(vector_items)
             # La transaction appartient à l'appelant (sync ou import).
             await db.flush()
         except Exception:

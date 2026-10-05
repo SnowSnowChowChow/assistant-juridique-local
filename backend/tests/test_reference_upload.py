@@ -4,22 +4,33 @@ import asyncio
 import io
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import UploadFile
 from sqlalchemy import func, select, text
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from starlette.datastructures import Headers
 
 from app.api.documents import upload_document
 from app.config import Settings
 from app.documents import ExtractorRegistry
 from app.documents.malware import DisabledMalwareScanner
+from app.legal_sources.piste import PisteClient
+from app.legal_sources.sync import INITIAL_CODES, LegalSyncService
 from app.providers.local import HashEmbeddingProvider
 from app.rag.ingestion import LegalIngestor
-from app.storage.database import Base
+from app.storage.database import Base, build_engine
 from app.storage.encrypted_files import EncryptedFileStore
-from app.storage.models import Attachment, AuditEvent, LegalDocument, User
+from app.storage.models import (
+    Attachment,
+    AuditEvent,
+    LegalChunk,
+    LegalDocument,
+    LegalVersion,
+    SyncRun,
+    User,
+)
 
 
 class MemoryVectors:
@@ -42,7 +53,12 @@ class MemoryVectors:
 
 @pytest.fixture
 async def reference_environment(tmp_path: Path):
-    engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'test.db').as_posix()}")
+    settings = Settings(
+        _env_file=None, data_dir=tmp_path / "files", env="test", malware_scanner="disabled",
+        database_url=f"sqlite+aiosqlite:///{(tmp_path / 'test.db').as_posix()}",
+        piste_client_id="", piste_client_secret="", automatic_source_sync=False,
+    )
+    engine = build_engine(settings)
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
         await connection.execute(text(
@@ -54,7 +70,6 @@ async def reference_environment(tmp_path: Path):
         user = User(username="reference-fixture", display_name="Fixture", password_hash="fixture", role="admin")
         db.add(user)
         await db.commit()
-    settings = Settings(_env_file=None, data_dir=tmp_path / "files", env="test", malware_scanner="disabled")
     lock = asyncio.Lock()
     vectors = MemoryVectors(lock)
     embeddings = HashEmbeddingProvider()
@@ -129,6 +144,174 @@ async def test_reference_embedding_failure_rolls_back_and_removes_encrypted_file
         assert await fresh_db.scalar(select(func.count()).select_from(AuditEvent)) == 0
     assert not list(services.settings.data_dir.rglob("*.enc"))
     assert services.vectors.items == {}
+
+
+@pytest.mark.parametrize("operation", ["upload", "new_code", "modified_code", "administrative_decision"])
+async def test_other_sql_writer_can_commit_while_embedding_is_waiting(reference_environment, monkeypatch, operation) -> None:
+    """Le calcul est suspendu ; une vraie seconde connexion doit pouvoir écrire.
+
+    Le cas administratif comporte un SyncRun dirty avant la prélecture. Le
+    cas d'upload protège aussi contre le flush prématuré de la pièce jointe.
+    """
+    factory, services, context = reference_environment
+    before_versions = 0
+    if operation == "modified_code":
+        async with services.corpus_lock, factory() as seed:
+            await services.ingestor.ingest(
+                seed, title="Code fictif", content="Ancienne version fictive.", category="code",
+                source="legifrance", external_id="LEGITEXT-fixture",
+            )
+            await seed.commit()
+        before_versions = 1
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    original_embed = services.ingestor.embeddings.embed
+
+    async def waiting_embed(texts):
+        assert services.corpus_lock.locked()
+        entered.set()
+        await release.wait()
+        return await original_embed(texts)
+
+    monkeypatch.setattr(services.ingestor.embeddings, "embed", waiting_embed)
+    source_service = LegalSyncService(services.ingestor, PisteClient(services.settings))
+    sync_id = None
+    expected_documents = 1
+    expected_versions = before_versions + 1
+    if operation == "new_code":
+        codes = [{"id": f"LEGITEXT-{index}", "title": name} for index, name in enumerate(sorted(INITIAL_CODES))]
+        source_service.legifrance.list_codes = AsyncMock(return_value=codes)
+        source_service.legifrance.get_code = AsyncMock(return_value={"text": "fixture"})
+        source_service.legifrance.flatten_code = lambda _: "Article 1\nNouveau code officiel fictif."
+        expected_documents = expected_versions = len(codes)
+    elif operation == "administrative_decision":
+        decision = SimpleNamespace(
+            title="Décision fictive", content="Motifs et dispositif intégralement fictifs.",
+            source_url="https://example.invalid/fixture.zip", external_id="decision-fixture",
+            number="fixture-number", decision_date=None,
+        )
+        source_service.justice_administrative.recent_archives = AsyncMock(return_value=["fixture.zip"])
+        source_service.justice_administrative.decisions_from_archive = AsyncMock(return_value=[decision])
+
+    async with factory() as source_db:
+        if operation != "upload":
+            sync_run = SyncRun(source="justice_administrative" if operation == "administrative_decision" else "legifrance")
+            source_db.add(sync_run)
+            await source_db.commit()
+            sync_id = sync_run.id
+
+        async def perform_operation():
+            if operation == "upload":
+                return await upload_document(file=reference_file(), category="reference", conversation_id=None,
+                                             context=context, db=source_db, services=services)
+            if operation == "modified_code":
+                async with services.corpus_lock:
+                    await source_service._ingest_document(
+                        source_db, sync_run, is_code=True, title="Code fictif", content="Nouvelle version fictive.",
+                        category="code", source="legifrance", external_id="LEGITEXT-fixture",
+                    )
+            else:
+                await source_service.run(source_db, sync_run, [sync_run.source])
+
+        task = asyncio.create_task(perform_operation())
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=2)
+            async with factory() as other:
+                assert await other.scalar(text("PRAGMA journal_mode")) == "wal"
+                # Échouer vite si le calcul a conservé le verrou d'écriture.
+                await other.execute(text("PRAGMA busy_timeout=50"))
+                assert await other.scalar(select(func.count()).select_from(LegalVersion)) == before_versions
+                assert await other.scalar(select(func.count()).select_from(Attachment)) == 0
+                if operation == "administrative_decision":
+                    stored_run = await other.get(SyncRun, sync_id)
+                    assert stored_run.cases_analyzed == 0, "Les prélectures ne doivent pas autoflush SyncRun"
+                other.add(User(username="concurrent-fixture", display_name="Concurrent", password_hash="fixture"))
+                await asyncio.wait_for(other.commit(), timeout=1)
+        finally:
+            release.set()
+            await asyncio.wait_for(task, timeout=5)
+    async with factory() as fresh:
+        assert await fresh.scalar(select(func.count()).select_from(User)) == 2
+        assert await fresh.scalar(select(func.count()).select_from(LegalDocument)) == expected_documents
+        assert await fresh.scalar(select(func.count()).select_from(LegalVersion)) == expected_versions
+        chunks = list((await fresh.scalars(select(LegalChunk))).all())
+        assert await fresh.scalar(text("SELECT count(*) FROM legal_chunks_fts")) == len(chunks)
+        assert {row.id for row in chunks} == set(services.vectors.items)
+        assert all(row.vector_id == row.id for row in chunks)
+        for row in chunks:
+            vector, payload = services.vectors.items[row.id]
+            assert payload["version_id"] == row.version_id
+            version = await fresh.get(LegalVersion, row.version_id)
+            assert payload["document_id"] == version.document_id
+        if operation == "administrative_decision":
+            run = await fresh.get(SyncRun, sync_id)
+            assert run.cases_analyzed == 1 and run.cases_added == 1 and run.status == "complete"
+        elif operation == "modified_code":
+            run = await fresh.get(SyncRun, sync_id)
+            assert run.texts_modified == 1 and run.texts_added == 0
+
+
+async def test_interactive_embedding_runs_between_import_batches(reference_environment) -> None:
+    factory, services, _context = reference_environment
+    model_lock = asyncio.Lock()
+    first_started = asyncio.Event()
+    release_first = asyncio.Event()
+    interactive_waiting = asyncio.Event()
+    calls: list[str] = []
+    batch_sizes: list[int] = []
+
+    async with factory() as db:
+        class SharedModelEmbeddings:
+            dimension = 8
+
+            async def embed(self, texts):
+                interactive = texts == ["interactive-fixture"]
+                if interactive:
+                    interactive_waiting.set()
+                async with model_lock:
+                    if interactive:
+                        # Le corpus préparé est encore uniquement en mémoire.
+                        assert not db.new and not db.dirty
+                        calls.append("interactive")
+                    else:
+                        batch_sizes.append(len(texts))
+                        if not first_started.is_set():
+                            first_started.set()
+                            await release_first.wait()
+                        calls.append("import")
+                    return [[1.0] + [0.0] * 7 for _ in texts]
+
+        embeddings = SharedModelEmbeddings()
+        ingestor = LegalIngestor(embeddings, services.vectors, corpus_lock=services.corpus_lock)
+
+        async def import_long_document():
+            async with services.corpus_lock:
+                result = await ingestor.ingest(
+                    db, title="Longue référence fictive", content="X" * 180000,
+                    category="note", source="fixture", external_id="long-fixture",
+                )
+                await db.commit()
+                return result
+
+        import_task = asyncio.create_task(import_long_document())
+        interactive_task = None
+        try:
+            await asyncio.wait_for(first_started.wait(), timeout=2)
+            interactive_task = asyncio.create_task(embeddings.embed(["interactive-fixture"]))
+            await asyncio.wait_for(interactive_waiting.wait(), timeout=1)
+            release_first.set()
+            await asyncio.wait_for(interactive_task, timeout=1)
+        finally:
+            release_first.set()
+            result = await asyncio.wait_for(import_task, timeout=5)
+            if interactive_task is not None:
+                await interactive_task
+    assert len(batch_sizes) > 1 and max(batch_sizes) <= 8
+    assert calls[0] == "import" and calls[1] == "interactive" and calls[-1] == "import"
+    async with factory() as fresh:
+        assert await fresh.scalar(select(func.count()).select_from(LegalChunk)) == result.chunks_added
+        assert await fresh.scalar(text("SELECT count(*) FROM legal_chunks_fts")) == result.chunks_added
+        assert set(result.chunk_ids) == set(services.vectors.items)
 
 
 @pytest.mark.asyncio

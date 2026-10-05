@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import re
 import secrets
 import sys
 from datetime import datetime, timezone
@@ -100,6 +101,18 @@ def run_recipe(base_url: str, result: dict, *, resume: bool = False) -> None:
             "setup_required": not resume, "llm_mode": "mock", "embedding_provider": "hash",
             "indexed_chunks": 0,
         }
+        result["stage"] = "frontend_delivery"
+        page = client.get("/")
+        require(page.status_code == 200 and "text/html" in page.headers.get("content-type", ""), "frontend_html_available")
+        require('id="root"' in page.text, "frontend_mount_point")
+        assets = re.findall(r'(?:src|href)="(/assets/[^"?]+\.(?:js|css))"', page.text)
+        require(any(path.endswith(".js") for path in assets), "frontend_script_referenced")
+        require(any(path.endswith(".css") for path in assets), "frontend_styles_referenced")
+        for path in assets:
+            require(client.get(path).status_code == 200, "frontend_asset_available")
+        require(page.headers.get("x-content-type-options") == "nosniff", "nosniff_header")
+        require(page.headers.get("x-frame-options") == "DENY", "frame_denied_header")
+        result["frontend_http_delivery"] = {"html": 200, "asset_count": len(assets), "assets_available": True, "visual_render_checked": False}
         result["stage"] = "anonymous_protection"
         anonymous = {}
         for endpoint in ("/admin/corpus", "/admin/sources", "/conversations"):

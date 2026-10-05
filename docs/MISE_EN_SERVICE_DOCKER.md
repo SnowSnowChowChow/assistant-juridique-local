@@ -108,6 +108,11 @@ Si une configuration Judilibre exige ultérieurement un `KeyId`, utiliser `scrip
 
 L’administration distingue identifiants présents, accès vérifié, collecte complète dans son périmètre et collecte partielle. Le bouton de vérification ne télécharge pas le corpus. Les sources sont parcourues séquentiellement toutes les 24 heures ; les erreurs sont enregistrées par source. Les reprises après un échec complet sont espacées d’au moins une heure. Une réponse 429 entraîne des tentatives limitées, puis une erreur visible si le quota reste atteint. Les collectes ciblées et plafonnées ne garantissent pas l’exhaustivité. Le rattrapage depuis 2007 reste manuel.
 
+Les imports préparent les vecteurs avant d’écrire dans SQLite. Le calcul procède
+par petits lots afin qu’une recherche en attente puisse passer entre eux.
+L’écriture finale reste brève et sérialisée ; importer un gros code ne doit pas
+retenir le verrou d’écriture pendant tout son calcul sur le processeur.
+
 ## Démarrage et retour arrière
 
 Après les contrôles de la copie, enregistrer le profil précédent dans

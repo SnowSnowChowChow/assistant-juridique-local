@@ -93,6 +93,18 @@ async def upload_document(
                 extracted_path=extracted_path,
                 category=category,
             )
+            # Le calcul CPU de la référence précède toute écriture SQLite,
+            # y compris celle de la pièce jointe et de son événement d'audit.
+            if category == "reference":
+                ingest_result = await services.ingestor.ingest(
+                    db,
+                    title=filename,
+                    content=extracted,
+                    category="documentation_interne",
+                    source="interne",
+                    external_id=f"internal:{attachment.sha256}",
+                    is_internal=True,
+                )
             db.add(attachment)
             await db.flush()
             db.add(
@@ -107,16 +119,6 @@ async def upload_document(
                     ),
                 )
             )
-            if category == "reference":
-                ingest_result = await services.ingestor.ingest(
-                    db,
-                    title=filename,
-                    content=extracted,
-                    category="documentation_interne",
-                    source="interne",
-                    external_id=f"internal:{attachment.sha256}",
-                    is_internal=True,
-                )
             await db.commit()
         except BaseException:
             await db.rollback()

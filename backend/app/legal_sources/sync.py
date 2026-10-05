@@ -167,6 +167,9 @@ class LegalSyncService:
         try:
             # One complete SQL transaction per document. A first SQLite SAVEPOINT
             # can commit on RELEASE before the outer Session.commit() is called.
+            # Les compteurs d'analyse peuvent être dirty avant cette étape.
+            # ingest() prépare les vecteurs sans autoflush ; le premier flush
+            # n'arrive qu'après le calcul CPU, dans cette transaction unique.
             result = await self.ingestor.ingest(db, **kwargs)
             if not result.unchanged and watch_item is not None:
                 db.add(watch_item)
