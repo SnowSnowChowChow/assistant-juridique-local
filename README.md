@@ -1,5 +1,7 @@
 # Assistant juridique local
 
+Pour reprendre le travail après le test du 5 octobre 2026, lire **[BILAN_REPRISE.md](BILAN_REPRISE.md)** à la racine. L'index des autres guides se trouve dans [docs/README.md](docs/README.md).
+
 Application locale et multiutilisateur de recherche juridique française : modèles Qwen via
 Ollama, passages reliés aux sources, documents internes, canevas Word, PDF et veille juridique.
 Le profil Docker fonctionne en **mode documentaire** : il affiche les passages conservés, sans
