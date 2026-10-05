@@ -9,6 +9,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.cancellation import await_completion
 from app.legal_sources.administrative import JusticeAdministrativeConnector
 from app.legal_sources.piste import (
     JudilibreConnector,
@@ -17,6 +18,7 @@ from app.legal_sources.piste import (
     safe_source_error,
 )
 from app.rag.ingestion import LegalIngestor
+from app.rag.transactions import rollback_corpus_write
 from app.storage.models import SyncRun, WatchItem, utcnow
 
 INITIAL_CODES = {
@@ -110,9 +112,19 @@ class LegalSyncService:
             await self._run_locked(db, sync_run, list(dict.fromkeys(sources)))
 
     async def _run_locked(self, db: AsyncSession, sync_run: SyncRun, sources: list[str]) -> None:
+        children: list[SyncRun] = []
+        try:
+            await self._run_sources_locked(db, sync_run, sources, children)
+        except asyncio.CancelledError:
+            await await_completion(self._record_interrupted(db, sync_run, children))
+            raise
+
+    async def _run_sources_locked(
+        self, db: AsyncSession, sync_run: SyncRun, sources: list[str], children: list[SyncRun],
+    ) -> None:
         sync_run.status = "running"
         sync_run.started_at = utcnow()
-        await db.commit()
+        await await_completion(db.commit())
         errors: list[str] = []
         operations = {
             "legifrance": self._sync_codes,
@@ -129,7 +141,8 @@ class LegalSyncService:
             if len(sources) > 1:
                 child = SyncRun(source=source, status="running", started_at=utcnow())
                 db.add(child)
-                await db.commit()
+                children.append(child)
+                await await_completion(db.commit())
             source_errors: list[str] = []
             try:
                 await operation(db, child, source_errors)
@@ -140,7 +153,7 @@ class LegalSyncService:
                 child.status = "failed"
             child.errors_json = json.dumps(source_errors, ensure_ascii=False)
             child.completed_at = utcnow()
-            await db.commit()
+            await await_completion(db.commit())
             errors.extend(f"{source} : {error}" for error in source_errors)
             if child is not sync_run:
                 await db.refresh(sync_run)
@@ -151,6 +164,33 @@ class LegalSyncService:
         elif not sources or sources[0] not in operations:
             sync_run.status = "failed"
         sync_run.errors_json = json.dumps(errors, ensure_ascii=False)
+        sync_run.completed_at = utcnow()
+        await await_completion(db.commit())
+
+    @staticmethod
+    async def _record_interrupted(db: AsyncSession, sync_run: SyncRun, children: list[SyncRun]) -> None:
+        await db.rollback()
+        await db.refresh(sync_run)
+        # Cancellation may arrive just as the final status commit succeeds.
+        if sync_run.completed_at is not None and sync_run.status != "running":
+            return
+        message = "Synchronisation interrompue avant son terme."
+        counters = ("texts_added", "texts_modified", "cases_analyzed", "cases_added")
+        for child in children:
+            await db.refresh(child)
+            if child.status == "running":
+                child.status = "partial" if any(
+                    getattr(child, field) for field in ("texts_added", "texts_modified", "cases_added")
+                ) else "failed"
+                child.errors_json = json.dumps([message], ensure_ascii=False)
+                child.completed_at = utcnow()
+        if children:
+            for counter in counters:
+                setattr(sync_run, counter, sum(getattr(child, counter) for child in children))
+        sync_run.status = "partial" if any(
+            getattr(sync_run, field) for field in ("texts_added", "texts_modified", "cases_added")
+        ) else "failed"
+        sync_run.errors_json = json.dumps([message], ensure_ascii=False)
         sync_run.completed_at = utcnow()
         await db.commit()
 
@@ -164,6 +204,7 @@ class LegalSyncService:
         watch_item: WatchItem | None = None, **kwargs: Any,
     ) -> None:
         result = None
+        commit_task = None
         try:
             # One complete SQL transaction per document. A first SQLite SAVEPOINT
             # can commit on RELEASE before the outer Session.commit() is called.
@@ -181,12 +222,11 @@ class LegalSyncService:
                         sync_run.texts_modified += 1
                 elif result.new_document:
                     sync_run.cases_added += 1
-            await db.commit()
-        except Exception:
-            await db.rollback()
-            if result is not None:
-                await self.ingestor.discard(result)
-            await db.refresh(sync_run)
+            commit_task = asyncio.create_task(db.commit())
+            await await_completion(commit_task)
+        except BaseException:
+            await await_completion(rollback_corpus_write(db, self.ingestor, result, commit_task))
+            await await_completion(db.refresh(sync_run))
             raise
 
     async def _sync_codes(self, db: AsyncSession, sync_run: SyncRun, errors: list[str]) -> None:

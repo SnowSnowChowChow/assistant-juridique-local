@@ -152,6 +152,7 @@ class DocumentRecordingIngestor:
         self.fail_id = fail_id
         self.received: list[dict] = []
         self.discarded: list[IngestResult] = []
+        self.vectors = SimpleNamespace(mark_dirty=AsyncMock())
 
     async def ingest(self, db, **kwargs) -> IngestResult:
         self.received.append(kwargs)
@@ -163,7 +164,7 @@ class DocumentRecordingIngestor:
         await db.flush()
         if kwargs["external_id"] == self.fail_id:
             raise ValueError("private-example must not reach stored errors")
-        return IngestResult(document.id, "version", 1, new_document=True)
+        return IngestResult(document.id, "version", 1, new_document=True, chunk_ids=[document.id])
 
     async def discard(self, result: IngestResult) -> None:
         self.discarded.append(result)
@@ -198,7 +199,7 @@ async def test_document_rollback_preserves_next_code_and_unknown_effective_date(
 
 
 @pytest.mark.asyncio
-async def test_failed_sql_commit_rolls_back_document_and_discards_vectors(tmp_path: Path, monkeypatch) -> None:
+async def test_failed_sql_commit_marks_index_uncertain_instead_of_deleting_vectors(tmp_path: Path, monkeypatch) -> None:
     settings = source_settings(tmp_path)
     engine = build_engine(settings)
     async with engine.begin() as connection:
@@ -217,7 +218,8 @@ async def test_failed_sql_commit_rolls_back_document_and_discards_vectors(tmp_pa
                         db, run, is_code=True, external_id="one-code", title="Code fictif",
                         content="Article fictif", category="code", source="legifrance",
                     )
-            assert len(ingestor.discarded) == 1
+            assert len(ingestor.discarded) == 0
+            ingestor.vectors.mark_dirty.assert_awaited_once()
             assert run.texts_added == 0
             assert await db.scalar(select(func.count(LegalDocument.id))) == 0
     finally:

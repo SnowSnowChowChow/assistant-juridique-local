@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from app.cancellation import await_completion
 from app.config import Settings, get_settings
 from app.providers.interfaces import (
     EmbeddingProvider,
@@ -72,9 +73,9 @@ class BGEEmbeddingProvider(EmbeddingProvider):
                     raise RuntimeError("Installez l'option rag : uv sync --extra rag") from exc
                 async with self._model_lock:
                     model_path = await _model_snapshot(self.model_name, self.revision)
-                    self._model = await asyncio.to_thread(
+                    self._model = await await_completion(asyncio.to_thread(
                         SentenceTransformer, model_path, device="cpu", local_files_only=True
-                    )
+                    ))
                     if self._model.get_sentence_embedding_dimension() != self.dimension:
                         raise RuntimeError("La dimension du modèle BGE ne correspond pas au profil.")
         return self._model
@@ -84,13 +85,13 @@ class BGEEmbeddingProvider(EmbeddingProvider):
             return []
         model = await self._get_model()
         async with self._model_lock:
-            encoded = await asyncio.to_thread(
+            encoded = await await_completion(asyncio.to_thread(
                 model.encode,
                 list(texts),
                 normalize_embeddings=True,
                 batch_size=8,
                 show_progress_bar=False,
-            )
+            ))
         return [row.tolist() for row in encoded]
 
 
@@ -126,9 +127,9 @@ class BGEReranker(Reranker):
                     raise RuntimeError("Installez l'option rag : uv sync --extra rag") from exc
                 async with self._model_lock:
                     model_path = await _model_snapshot(self.model_name, self.revision)
-                    self._model = await asyncio.to_thread(
+                    self._model = await await_completion(asyncio.to_thread(
                         FlagReranker, model_path, use_fp16=False, devices=["cpu"]
-                    )
+                    ))
         return self._model
 
     async def rerank(
@@ -139,9 +140,9 @@ class BGEReranker(Reranker):
         model = await self._get_model()
         pairs = [[query, item.text[:6000]] for item in evidence]
         async with self._model_lock:
-            scores = await asyncio.to_thread(
+            scores = await await_completion(asyncio.to_thread(
                 model.compute_score, pairs, normalize=True, batch_size=4, max_length=1024
-            )
+            ))
         if not isinstance(scores, list):
             scores = [scores]
         for item, score in zip(evidence, scores, strict=True):

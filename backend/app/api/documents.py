@@ -12,8 +12,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import AuthContext, authenticate, require_csrf
+from app.cancellation import await_completion
 from app.documents import UnsafeDocumentError, validate_document
 from app.domain.schemas import AttachmentView
+from app.rag.transactions import rollback_corpus_write
 from app.services import ServiceContainer, get_services
 from app.storage.database import get_session
 from app.storage.models import Attachment, AuditEvent, Conversation
@@ -77,6 +79,7 @@ async def upload_document(
     encrypted_path = None
     extracted_path = None
     ingest_result = None
+    commit_task = None
     # Prendre le verrou avant le premier flush SQLite évite un cycle avec sync.
     async with services.corpus_lock if category == "reference" else nullcontext():
         try:
@@ -119,17 +122,19 @@ async def upload_document(
                     ),
                 )
             )
-            await db.commit()
+            commit_task = asyncio.create_task(db.commit())
+            await await_completion(commit_task)
         except BaseException:
-            await db.rollback()
             try:
-                if ingest_result is not None:
-                    await services.ingestor.discard(ingest_result)
+                await await_completion(rollback_corpus_write(db, services.ingestor, ingest_result, commit_task))
             finally:
-                if encrypted_path is not None:
-                    services.files.delete(encrypted_path, "attachments")
-                if extracted_path is not None:
-                    services.files.delete(extracted_path, "extracted")
+                # If commit was attempted, files may already be referenced by
+                # durable SQL rows. Keep them until the outcome is reconciled.
+                if commit_task is None:
+                    if encrypted_path is not None:
+                        services.files.delete(encrypted_path, "attachments")
+                    if extracted_path is not None:
+                        services.files.delete(extracted_path, "extracted")
             raise
     await db.refresh(attachment)
     return AttachmentView.model_validate(attachment)

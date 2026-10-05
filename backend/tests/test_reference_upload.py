@@ -315,7 +315,7 @@ async def test_interactive_embedding_runs_between_import_batches(reference_envir
 
 
 @pytest.mark.asyncio
-async def test_reference_commit_failure_removes_vectors_and_encrypted_files(reference_environment, monkeypatch) -> None:
+async def test_reference_commit_failure_marks_uncertain_index_and_keeps_files(reference_environment, monkeypatch) -> None:
     factory, services, context = reference_environment
     async with factory() as db:
         async def fail_commit() -> None:
@@ -331,8 +331,9 @@ async def test_reference_commit_failure_removes_vectors_and_encrypted_files(refe
     async with factory() as fresh_db:
         assert await fresh_db.scalar(select(func.count()).select_from(Attachment)) == 0
         assert await fresh_db.scalar(select(func.count()).select_from(LegalDocument)) == 0
-    assert not list(services.settings.data_dir.rglob("*.enc"))
-    assert services.vectors.items == {}
+    assert len(list(services.settings.data_dir.rglob("*.enc"))) == 2
+    assert len(services.vectors.items) == 1
+    assert services.vectors.dirty is True
 
 
 @pytest.mark.asyncio

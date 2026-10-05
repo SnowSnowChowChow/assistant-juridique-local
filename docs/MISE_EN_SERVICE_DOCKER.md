@@ -94,6 +94,51 @@ vides. Son rapport local contient les réponses et les passages. La revue doit
 contrôler leur pertinence, le soutien de chaque affirmation et les réserves
 ciblées ; la seule présence d’un identifiant de citation ne suffit pas.
 
+Avant ces deux commandes, attendre la fin complète de la reconstruction et
+arrêter tout serveur ou autre reconstruction utilisant le nouveau volume
+`rag-juridique_app-data-semantic-20261005`. Ne pas exécuter les contrôles en
+parallèle. Créer le dossier local des rapports depuis la racine du projet :
+
+```powershell
+New-Item -ItemType Directory -Force -Path data/benchmarks/rag-20261005 | Out-Null
+```
+
+Vérifier d’abord la conservation du corpus avec la sauvegarde source, sans
+chargement des modèles :
+
+```powershell
+docker compose --env-file .docker.semantic.env -f compose.yaml run --rm --no-deps -T `
+  --entrypoint python `
+  -v "${PWD}/scripts/verify-corpus-docker.py:/verification-script.py:ro" `
+  -v "${PWD}/data/migration/20261005:/migration:ro" `
+  -v "${PWD}/data/benchmarks/rag-20261005:/verification" `
+  app /verification-script.py --source /migration/source.sqlite --confirm-server-stopped
+```
+
+Le rapport est `data/benchmarks/rag-20261005/corpus-verification.json`. Attendre
+un résultat `verified` et un code de sortie nul avant la recette suivante.
+
+Ollama doit rester démarré et accessible sous `http://ollama:11434/v1` dans le
+réseau Compose. `--no-deps` ne le démarre pas ; aucun serveur du RAG ne doit
+utiliser le nouveau volume pendant la recette. Cette commande rejoint
+naturellement le réseau Compose et interdit les téléchargements Hugging Face :
+
+```powershell
+docker compose --env-file .docker.semantic.env -f compose.yaml run --rm --no-deps -T `
+  --entrypoint python `
+  -e HF_HUB_OFFLINE=1 -e LEGAL_LLM_TIMEOUT_SECONDS=900 `
+  -v "${PWD}/scripts/evaluate-rag-docker.py:/evaluation-script.py:ro" `
+  -v "${PWD}/data/migration/20261005:/migration:ro" `
+  -v "${PWD}/data/benchmarks/rag-20261005:/verification" `
+  app /evaluation-script.py --timeout-seconds 900
+```
+
+Le rapport est `data/benchmarks/rag-20261005/rag-six-themes.json`. Les commandes
+utilisent l’image sémantique déjà construite et le compte Linux `rag` ; elles
+n’ajoutent ni compte, ni conversation, ni service publié. Le dossier des rapports
+reste local et ignoré par Git. Un résultat technique réussi exige encore la
+relecture juridique des réponses et de chacun de leurs passages cités.
+
 ## Identifiants et mises à jour officielles
 
 Exporter les identifiants Windows existants depuis le compte qui peut les déchiffrer :
@@ -112,6 +157,15 @@ Les imports préparent les vecteurs avant d’écrire dans SQLite. Le calcul pro
 par petits lots afin qu’une recherche en attente puisse passer entre eux.
 L’écriture finale reste brève et sérialisée ; importer un gros code ne doit pas
 retenir le verrou d’écriture pendant tout son calcul sur le processeur.
+
+Un arrêt demandé attend la fin d’un calcul CPU ou d’une écriture Qdrant déjà
+lancés avant de libérer leur verrou. Un commit SQLite confirmé conserve ses
+données, vecteurs et fichiers. Si le résultat du commit ne peut pas être établi,
+l’index est marqué incomplet et la recherche refuse de l’utiliser : arrêter le
+serveur puis reconstruire depuis SQLite, sans `--rechunk` lorsque des comptes ou
+historiques existent. Les fichiers d’un commit incertain restent conservés pour
+la réconciliation. Une synchronisation interrompue affiche une erreur et l’état
+partiel si des imports ont été confirmés, ou échoué sinon.
 
 ## Démarrage et retour arrière
 

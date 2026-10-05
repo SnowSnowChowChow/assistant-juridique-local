@@ -10,6 +10,7 @@ from datetime import date
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.cancellation import await_completion
 from app.providers.interfaces import EmbeddingProvider, VectorStore
 from app.rag.profile import CHUNK_OVERLAP, CHUNK_SIZE
 from app.storage.models import LegalChunk, LegalDocument, LegalVersion, new_id
@@ -160,19 +161,21 @@ class LegalIngestor:
             await self.vectors.upsert(vector_items)
             # La transaction appartient à l'appelant (sync ou import).
             await db.flush()
-        except Exception:
+        except BaseException:
+            cleanup_task = asyncio.create_task(self._discard_ids(chunk_ids))
             try:
-                await self._discard_ids(chunk_ids)
-            except Exception:
-                logger.error("Annulation des vecteurs impossible ; index marqué incomplet.")
+                await await_completion(cleanup_task)
+            except BaseException:
+                if cleanup_task.cancelled() or cleanup_task.exception() is not None:
+                    logger.error("Annulation des vecteurs impossible ; index marqué incomplet.")
             raise
         return IngestResult(document.id, version.id, len(rows), new_document=new_document, chunk_ids=chunk_ids)
 
     async def _discard_ids(self, ids: list[str]) -> None:
         try:
             await self.vectors.delete(ids)
-        except Exception:
-            await self.vectors.mark_dirty()
+        except BaseException:
+            await await_completion(self.vectors.mark_dirty())
             raise
 
     async def discard(self, result: IngestResult) -> None:
