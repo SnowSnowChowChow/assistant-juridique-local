@@ -27,11 +27,17 @@ services:
       LEGAL_LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-4096}
       LEGAL_LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-600}
       LEGAL_LLM_THINKING: ${LLM_THINKING:-false}
+      LEGAL_ANSWER_MODE: ${ANSWER_MODE:-documentary}
       LEGAL_EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-hash}
       LEGAL_EMBEDDING_MODEL: BAAI/bge-m3
+      LEGAL_EMBEDDING_REVISION: ${EMBEDDING_REVISION:-}
       LEGAL_RERANKER_MODEL: BAAI/bge-reranker-v2-m3
+      LEGAL_RERANKER_REVISION: ${RERANKER_REVISION:-}
       LEGAL_PISTE_CREDENTIALS_FILE: ${PISTE_CREDENTIALS_FILE:-}
       LEGAL_AUTOMATIC_SOURCE_SYNC: ${AUTOMATIC_SOURCE_SYNC:-false}
+      LEGAL_SOURCE_SYNC_HOURS: ${SOURCE_SYNC_HOURS:-24}
+      OMP_NUM_THREADS: ${CPU_MODEL_THREADS:-8}
+      MKL_NUM_THREADS: ${CPU_MODEL_THREADS:-8}
       LEGAL_ORGANIZATION_NAME: DISP Grand Est
       LEGAL_ORGANIZATION_UNIT: DRHRS
       LEGAL_ORGANIZATION_DOMAIN: administration pénitentiaire
@@ -39,7 +45,7 @@ services:
     volumes:
       - app-data:/app/data
       - model-cache:/app/cache
-      - ./docker/secrets:/run/secrets:ro
+      - ${DOCKER_SECRETS_DIR:-./docker/secrets}:/run/secrets:ro
     tmpfs:
       - /tmp:size=512m,mode=1777
       - /home/rag:uid=10001,gid=10001,mode=0700,size=128m
@@ -81,5 +87,6 @@ services:
 
 volumes:
   app-data:
+    name: ${APP_DATA_VOLUME:-rag-juridique_app-data}
   model-cache:
   ollama-models:

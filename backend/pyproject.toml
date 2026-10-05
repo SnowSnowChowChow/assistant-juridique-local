@@ -32,6 +32,7 @@ documents = [
   "python-pptx>=1.0,<2",
 ]
 rag = [
+  "torch>=2.2,<3",
   "FlagEmbedding>=1.3,<2",
   "sentence-transformers>=3.3,<6",
 ]
@@ -50,6 +51,14 @@ packages = ["app"]
 [tool.uv]
 # Rebuild the installed application whenever its source changes, including in Docker.
 cache-keys = [{ file = "pyproject.toml" }, { file = "app/**/*.py" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux' or sys_platform == 'win32'" }]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

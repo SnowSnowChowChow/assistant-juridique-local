@@ -75,6 +75,14 @@ class Reranker(ABC):
 
 
 class VectorStore(ABC):
+    async def delete(self, ids: Sequence[str]) -> None:
+        """Annule les écritures d'un document dont la transaction SQL a échoué."""
+        raise NotImplementedError
+
+    async def mark_dirty(self) -> None:
+        """Bloque la recherche quand l'annulation des vecteurs est impossible."""
+        raise NotImplementedError
+
     @abstractmethod
     async def upsert(self, items: Sequence[tuple[str, list[float], dict[str, Any]]]) -> None:
         raise NotImplementedError

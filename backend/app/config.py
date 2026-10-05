@@ -5,6 +5,7 @@ import os
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -45,6 +46,10 @@ class Settings(BaseSettings):
     llm_thinking: bool = False
     llm_keep_alive: str = "10m"
     llm_reasoning_effort: str = ""
+    # Le mode documentaire ne publie que des passages stockés côté serveur.
+    # Le mode analyse reste expérimental : une citation valide ne prouve pas
+    # la fidélité de l'interprétation produite par le modèle.
+    answer_mode: Literal["analysis", "documentary"] = "analysis"
 
     # Profil de ce déploiement, pas une source juridique ni le statut d'un agent.
     organization_name: str = ""
@@ -76,8 +81,10 @@ class Settings(BaseSettings):
 
     embedding_provider: str = "hash"
     embedding_model: str = "BAAI/bge-m3"
+    embedding_revision: str = ""
     embedding_dimension: int = 1024
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
+    reranker_revision: str = ""
     qdrant_path: Path = Path("./data/qdrant")
 
     piste_client_id: str = ""
@@ -92,6 +99,7 @@ class Settings(BaseSettings):
     administrative_jurisprudence_max_per_archive: int = 500
     administrative_jurisprudence_sync_hours: int = 24
     automatic_source_sync: bool = True
+    source_sync_hours: int = 24
     historical_administrative_jurisprudence_since: date = date(2007, 1, 1)
     historical_administrative_jurisprudence_max_per_query: int = 500
     historical_administrative_jurisprudence_max_total: int = 10_000

@@ -69,6 +69,9 @@ class JobRunner:
             )
             if not job:
                 return False
+            # rollback() expire les objets ORM, même avec expire_on_commit=False.
+            # Garder la valeur scalaire évite une lecture implicite hors await.
+            job_id = job.id
             job.status = "running"
             job.started_at = utcnow()
             job.progress = 5
@@ -86,7 +89,7 @@ class JobRunner:
                 await db.commit()
             except JobCancelled:
                 await db.rollback()
-                cancelled = await db.get(Job, job.id)
+                cancelled = await db.get(Job, job_id)
                 if cancelled and cancelled.status != "cancelled":
                     cancelled.status = "cancelled"
                     cancelled.error = "Génération interrompue à la demande de l'utilisateur."
@@ -94,7 +97,7 @@ class JobRunner:
                     await db.commit()
             except Exception as exc:
                 await db.rollback()
-                failed = await db.get(Job, job.id)
+                failed = await db.get(Job, job_id)
                 if failed:
                     failed.status = "failed"
                     failed.error = str(exc)[:4000]
@@ -189,7 +192,11 @@ class JobRunner:
         )
         await self._raise_if_cancelled(job.id)
         generated_document: GeneratedDocument | None = None
-        if self._requests_word_document(payload["question"]) and not asks_clarification:
+        if (
+            self.services.settings.answer_mode != "documentary"
+            and self._requests_word_document(payload["question"])
+            and not asks_clarification
+        ):
             generated_document = await self._generate_word_from_answer(db, job.owner_id, answer)
             if generated_document:
                 answer += (

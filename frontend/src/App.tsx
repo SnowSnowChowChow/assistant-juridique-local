@@ -20,8 +20,9 @@ import {
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { matchPath, useLocation, useNavigate } from "react-router-dom";
-import { api, Conversation, ConversationDetail, Job, User, watchJob } from "./api/client";
+import { api, Conversation, ConversationDetail, CorpusStats, Job, OfficialSourcesStatus, User, watchJob } from "./api/client";
 import { formatFileSize, parseTemplateFields } from "./features/documents";
+import { elapsedJobSeconds, utcTimestampMillis } from "./features/jobTime";
 
 type Page = "chat" | "documents" | "watch" | "admin";
 type AnalysisMode = "flash" | "fast" | "deep";
@@ -101,10 +102,15 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [error, setError] = useState("");
   const [analysisMode, setAnalysisMode] = useState<AnalysisMode>("fast");
+  const [runtimeMode, setRuntimeMode] = useState({ answer_mode: "unknown", llm_model: "", llm_flash_model: "" });
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const watchStopRef = useRef<(() => void) | null>(null);
+  const jobCreatedAtRef = useRef<string | null>(null);
+  useEffect(() => {
+    void api<typeof runtimeMode>("/health/ready").then(setRuntimeMode).catch(() => undefined);
+  }, []);
 
   const load = useCallback(async () => {
     if (!activeId) return setDetail(null);
@@ -117,8 +123,8 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
   const trackJob = useCallback((job: Job) => {
     stopTracking();
     setActiveJobId(job.id); setBusy(true); setProgress(job.progress);
-    const startedAt = job.created_at ? new Date(job.created_at).getTime() : Date.now();
-    setElapsedSeconds(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    jobCreatedAtRef.current = job.created_at ?? null;
+    setElapsedSeconds(elapsedJobSeconds(job.created_at));
     watchStopRef.current = watchJob(job.id, (update) => {
       setProgress(update.progress);
       if (update.status === "complete") {
@@ -147,7 +153,7 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [detail, busy]);
   useEffect(() => {
     if (!busy) { setElapsedSeconds(0); return; }
-    const timer = window.setInterval(() => setElapsedSeconds((value) => value + 1), 1000);
+    const timer = window.setInterval(() => setElapsedSeconds(elapsedJobSeconds(jobCreatedAtRef.current)), 1000);
     return () => window.clearInterval(timer);
   }, [busy]);
 
@@ -168,7 +174,8 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
   async function send(event: FormEvent) {
     event.preventDefault();
     if (!activeId || !question.trim() || busy) return;
-    setError(""); setBusy(true); setProgress(0);
+    jobCreatedAtRef.current = null;
+    setElapsedSeconds(0); setError(""); setBusy(true); setProgress(0);
     try {
       const job = await api<Job>(`/conversations/${activeId}/messages`, {
         method: "POST",
@@ -190,8 +197,10 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
     } catch (reason) { setError((reason as Error).message); }
   }
 
-  if (!activeId) return <section className="empty"><Scale size={40} /><h2>Votre espace d’analyse juridique</h2><p>Sélectionnez ou créez une conversation.</p></section>;
-  const progressLabel = progress < 20
+  if (!activeId) return <section className="empty"><Scale size={40} /><h2>{runtimeMode.answer_mode === "documentary" ? "Votre recherche documentaire" : "Votre espace de travail"}</h2><p>Sélectionnez ou créez une conversation.</p></section>;
+  const progressLabel = runtimeMode.answer_mode === "documentary"
+    ? "Recherche et sélection des passages du corpus"
+    : progress < 20
     ? "Mise en file et préparation de votre demande"
     : progress < 85
       ? analysisMode === "deep" ? "Recherche des sources et analyse approfondie" : analysisMode === "flash" ? "Recherche des sources et rédaction Flash" : "Recherche des sources et rédaction rapide"
@@ -200,6 +209,7 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
   return (
     <section className="chat-page">
       <header className="page-header"><div><p className="eyebrow">DOSSIER DE TRAVAIL</p><h2>{detail?.title ?? "Conversation"}</h2></div><div className="header-actions"><button className="quiet-button" onClick={() => void onRename()} aria-label="Renommer"><Pencil size={15} /></button><button className="quiet-button danger" onClick={() => void onDelete()} aria-label="Supprimer"><Trash2 size={15} /></button><span className="local-badge"><ShieldCheck size={14} /> Traitement local</span></div></header>
+      {runtimeMode.answer_mode === "documentary" && <p className="disclaimer" role="status">Recherche documentaire : les réponses présentent des passages exacts et leurs références. L’analyse juridique et la rédaction automatique restent expérimentales ; utilisez Documents pour remplir le canevas avec un texte vérifié.</p>}
       <div className="messages">
         {detail?.messages.map((message) => (
           <article className={`message ${message.role}`} key={message.id}>
@@ -217,17 +227,17 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
         {busy && <div className="generation-status" role="status" aria-live="polite" aria-label="Analyse juridique en cours">
           <div className="generation-status-heading"><RefreshCw className="spin" size={16} /><span>{progressLabel}</span><strong>{progress}%</strong></div>
           <div className="progress-track" aria-hidden="true"><span style={{ width: `${Math.max(7, progress)}%` }} /></div>
-          <small>Temps écoulé : {elapsedLabel} · Mode : {analysisMode === "deep" ? "analyse approfondie · Qwen 27B" : analysisMode === "flash" ? "Flash · Qwen 3.5 9B" : "rapide · Qwen 27B"}</small>
+          <small>Temps écoulé : {elapsedLabel} · {runtimeMode.answer_mode === "documentary" ? "Sélection de passages" : analysisMode === "deep" ? "Analyse approfondie" : analysisMode === "flash" ? "Flash" : "Rapide"} · {analysisMode === "flash" ? runtimeMode.llm_flash_model : runtimeMode.llm_model}</small>
           <button type="button" className="cancel-generation" onClick={() => void cancelGeneration()}><X size={14} /> Interrompre</button>
         </div>}
         {error && <p className="error">{error}</p>}<div ref={endRef} />
       </div>
       {attachments.length > 0 && <div className="attachment-chips">{attachments.map((item) => <span key={item.id}>{item.filename}<button type="button" onClick={() => setAttachments((current) => current.filter((candidate) => candidate.id !== item.id))} aria-label={`Retirer ${item.filename}`}><X size={13} /></button></span>)}</div>}
-      <div className="analysis-mode" role="group" aria-label="Mode d’analyse">
+      {runtimeMode.answer_mode === "analysis" && <div className="analysis-mode" role="group" aria-label="Mode d’analyse">
         <button type="button" className={analysisMode === "flash" ? "active" : ""} disabled={busy} onClick={() => setAnalysisMode("flash")}><strong>Flash</strong><span>Réponses courtes et demandes simples</span></button>
         <button type="button" className={analysisMode === "fast" ? "active" : ""} disabled={busy} onClick={() => setAnalysisMode("fast")}><strong>Rapide</strong><span>Questions courantes, résumés et rédaction</span></button>
         <button type="button" className={analysisMode === "deep" ? "active" : ""} disabled={busy} onClick={() => setAnalysisMode("deep")}><strong>Analyse approfondie</strong><span>Dossiers complexes et comparaisons juridiques</span></button>
-      </div>
+      </div>}
       <form className="composer" onSubmit={send}>
         <input ref={fileRef} className="file-input" type="file" accept=".pdf,.docx,.txt,.xlsx,.pptx" onChange={(event) => void attach(event.target.files?.[0])} />
         <button type="button" className="icon-button" aria-label="Joindre un document" disabled={uploading} onClick={() => fileRef.current?.click()}>{uploading ? <RefreshCw className="spin" size={18} /> : <FilePlus2 size={20} />}</button>
@@ -278,21 +288,34 @@ function WatchPage() {
 }
 
 function AdminPage() {
-  const [stats, setStats] = useState<{ documents: number; versions: number } | null>(null);
+  const [stats, setStats] = useState<CorpusStats | null>(null);
+  const [sourceStatus, setSourceStatus] = useState<OfficialSourcesStatus | null>(null);
+  const [checkingSources, setCheckingSources] = useState(false);
   const [users, setUsers] = useState<User[]>([]);
   const [templates, setTemplates] = useState<Array<{ id: string; name: string; version: string }>>([]);
   const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState("");
-  const load = async () => {
-    const [nextStats, nextUsers, nextTemplates] = await Promise.all([
-      api<typeof stats>("/admin/corpus"),
+  const load = useCallback(async () => {
+    const [nextStats, nextUsers, nextTemplates, nextSources] = await Promise.all([
+      api<CorpusStats>("/admin/corpus"),
       api<User[]>("/users"),
       api<typeof templates>("/templates"),
+      api<OfficialSourcesStatus>("/admin/sources"),
     ]);
-    setStats(nextStats); setUsers(nextUsers); setTemplates(nextTemplates);
-  };
-  useEffect(() => { void load(); }, []);
-  async function sync(sources = ["legifrance", "judilibre", "justice_administrative"]) { try { setError(""); const next = await api<Job>("/admin/sync", { method: "POST", body: JSON.stringify({ sources }) }); setJob(next); watchJob(next.id, (value) => { setJob(value); if (value.status === "complete") void load(); if (value.status === "failed") setError(value.error ?? "La synchronisation a échoué."); }); } catch (reason) { setError((reason as Error).message); } }
+    setStats(nextStats); setUsers(nextUsers); setTemplates(nextTemplates); setSourceStatus(nextSources);
+  }, []);
+  useEffect(() => {
+    void load().catch((reason: Error) => setError(reason.message));
+    const timer = window.setInterval(() => { void load().catch((reason: Error) => setError(reason.message)); }, 15000);
+    return () => window.clearInterval(timer);
+  }, [load]);
+  async function sync(sources = ["legifrance", "judilibre", "justice_administrative"]) { try { setError(""); const next = await api<Job>("/admin/sync", { method: "POST", body: JSON.stringify({ sources }) }); setJob(next); watchJob(next.id, (value) => { setJob(value); if (["complete", "failed"].includes(value.status)) void load(); if (value.status === "failed") setError(value.error ?? "La synchronisation a échoué."); }); } catch (reason) { setError((reason as Error).message); } }
+  async function checkSources() {
+    setCheckingSources(true); setError("");
+    try { setSourceStatus(await api<OfficialSourcesStatus>("/admin/sources/check", { method: "POST" })); }
+    catch (reason) { setError((reason as Error).message); }
+    finally { setCheckingSources(false); }
+  }
   async function createUser(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError("");
     try { await api("/users", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(event.currentTarget))) }); event.currentTarget.reset(); await load(); }
@@ -304,7 +327,41 @@ function AdminPage() {
     try { await api("/templates", { method: "POST", body: data }); event.currentTarget.reset(); await load(); }
     catch (reason) { setError((reason as Error).message); }
   }
-  return <section className="content-page"><header className="page-header"><div><p className="eyebrow">PARAMÈTRES PROTÉGÉS</p><h2>Administration</h2></div></header><div className="stat-grid"><div className="stat"><strong>{stats?.documents ?? "—"}</strong><span>documents juridiques</span></div><div className="stat"><strong>{stats?.versions ?? "—"}</strong><span>versions conservées</span></div></div><div className="admin-grid"><div className="panel"><h3>Base juridique</h3><p className="muted">Récupère les codes prioritaires et les nouvelles décisions pertinentes depuis les API officielles.</p><button className="primary" onClick={() => void sync()} disabled={job?.status === "queued" || job?.status === "running"}><RefreshCw className={job?.status === "running" ? "spin" : ""} size={16} /> Mettre à jour la base juridique</button><button className="quiet-button" onClick={() => void sync(["historical_administrative"])} disabled={job?.status === "queued" || job?.status === "running"}>Importer l’historique RH depuis 2007</button>{job && <p>État : {job.status} · {job.progress}%</p>}</div><div className="panel"><h3>Ajouter un utilisateur</h3><form className="stack-form" onSubmit={createUser}><input name="display_name" placeholder="Nom affiché" required /><input name="username" placeholder="identifiant" required /><input name="password" type="password" minLength={12} placeholder="Mot de passe initial" required /><select name="role"><option value="user">Utilisateur</option><option value="admin">Administrateur</option></select><button className="primary" type="submit">Créer le compte</button></form><p className="muted mini-list">{users.map((item) => `${item.display_name} (${item.role})`).join(" · ")}</p></div><div className="panel"><h3>Ajouter un canevas Word</h3><form className="stack-form" onSubmit={uploadTemplate}><input name="name" placeholder="Nom du canevas" required /><input name="version" defaultValue="1" placeholder="Version" /><input name="file" type="file" accept=".docx" required /><textarea name="field_mapping_json" defaultValue={'{"objet":"{{objet}}","corps":"tag:corps"}'} rows={4} aria-label="Mapping des champs" /><small className="muted">Cibles acceptées : marqueur exact, <code>tag:nom</code> ou <code>bookmark:nom</code>.</small><button className="primary" type="submit"><Upload size={16} /> Importer le canevas</button></form><p className="muted mini-list">{templates.length ? templates.map((item) => `${item.name} v${item.version}`).join(" · ") : "Aucun canevas."}</p></div></div>{error && <p className="error admin-error">{error}</p>}</section>;
+  return <section className="content-page">
+    <header className="page-header"><div><p className="eyebrow">PARAMÈTRES PROTÉGÉS</p><h2>Administration</h2></div></header>
+    <div className="stat-grid">
+      <div className="stat"><strong>{stats?.documents ?? "—"}</strong><span>documents juridiques</span></div>
+      <div className="stat"><strong>{stats?.versions ?? "—"}</strong><span>versions conservées</span></div>
+      <div className="stat"><strong>{stats?.indexed_chunks ?? "—"}</strong><span>passages indexés</span></div>
+    </div>
+    {stats && <div className={`panel index-status ${stats.semantic_ready ? "status-success" : "status-warning"}`}>
+      <h3>{stats.semantic_ready ? "Recherche documentaire prête" : stats.index.profile.provider === "hash" ? "Recherche encore en mode de test" : "Index documentaire à préparer"}</h3>
+      <p>{stats.semantic_ready ? "La recherche par le sens est active. Les sources retrouvées restent à vérifier avant une décision." : "La recherche par le sens ne peut pas encore être considérée comme prête. Vérifiez le corpus et reconstruisez l’index si nécessaire."}</p>
+      <details><summary>Détails de l’index</summary><p>Moteur : {stats.index.profile.provider} · État : {stats.index.state} · {stats.chunks} passages conservés</p><p>Profil : <code>{stats.profile_id}</code></p>{stats.index.reasons.map((reason) => <p key={reason}>{reason}</p>)}</details>
+    </div>}
+    <div className="panel source-monitor">
+      <div className="source-monitor-heading"><div><h3>Sources officielles</h3><p className="muted">Les identifiants configurés et les accès réellement vérifiés sont présentés séparément.</p></div><button className="quiet-button" onClick={() => void checkSources()} disabled={checkingSources}><RefreshCw size={16} className={checkingSources ? "spin" : ""} /> {checkingSources ? "Vérification…" : "Vérifier les accès"}</button></div>
+      {sourceStatus && <>
+        <p className="source-authentication">PISTE : {sourceStatus.authentication.configured ? "identifiants configurés" : "identifiants absents"} · Authentification : {sourceStatus.authentication.validated ? "vérifiée" : "non vérifiée"}. {sourceStatus.automatic_enabled ? `Mises à jour programmées toutes les ${sourceStatus.interval_hours} heures.` : "Mises à jour automatiques désactivées."}</p>
+        <div className="source-grid">{sourceStatus.sources.map((source) => <article className="source-status-card" key={source.id}>
+          <h4>{source.label}</h4>
+          <span className={`source-state ${source.connection.validated === true ? "status-success" : "status-warning"}`}>{!source.connection.configured ? "Identifiants absents" : source.connection.validated === true ? "Accès vérifié" : source.connection.validated === false ? "Accès refusé ou indisponible" : "Accès à vérifier"}</span>
+          <p>{source.id === "historical_administrative" ? "Import manuel uniquement" : source.automatic ? `Mise à jour toutes les ${sourceStatus.interval_hours} heures` : "Mise à jour automatique désactivée"}</p>
+          <p>Dernière vérification d’accès : {source.connection.checked_at ? new Date(utcTimestampMillis(source.connection.checked_at)).toLocaleString("fr-FR") : "aucune depuis le démarrage"}</p>
+          <p>Dernière mise à jour complète : {source.last_complete_at ? new Date(utcTimestampMillis(source.last_complete_at)).toLocaleString("fr-FR") : "aucune enregistrée"}</p>
+          {source.last_run && <p>Dernière tentative : {({ complete: "terminée", partial: "partielle", failed: "en échec", running: "en cours", queued: "en attente" } as Record<string, string>)[source.last_run.status] ?? source.last_run.status} · {source.last_run.texts_added + source.last_run.cases_added} ajouts, {source.last_run.texts_modified} modifications</p>}
+          {source.connection.error && <p className="error">{source.connection.error}</p>}
+          {source.last_run && source.last_run.errors.length > 0 && <details><summary>{source.last_run.errors.length} erreur(s) de mise à jour</summary><ul>{source.last_run.errors.map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
+        </article>)}</div>
+      </>}
+    </div>
+    <div className="admin-grid">
+      <div className="panel"><h3>Base juridique</h3><p className="muted">Récupère les codes prioritaires et les nouvelles décisions pertinentes depuis les API officielles. L’historique RH fait l’objet d’un import manuel séparé.</p><button className="primary" onClick={() => void sync()} disabled={job?.status === "queued" || job?.status === "running"}><RefreshCw className={job?.status === "running" ? "spin" : ""} size={16} /> Mettre à jour la base juridique</button><button className="quiet-button" onClick={() => void sync(["historical_administrative"])} disabled={job?.status === "queued" || job?.status === "running"}>Importer l’historique RH depuis 2007</button>{job && <p>État : {job.status} · {job.progress}%</p>}</div>
+      <div className="panel"><h3>Ajouter un utilisateur</h3><form className="stack-form" onSubmit={createUser}><input name="display_name" placeholder="Nom affiché" required /><input name="username" placeholder="identifiant" required /><input name="password" type="password" minLength={12} placeholder="Mot de passe initial" required /><select name="role"><option value="user">Utilisateur</option><option value="admin">Administrateur</option></select><button className="primary" type="submit">Créer le compte</button></form><p className="muted mini-list">{users.map((item) => `${item.display_name} (${item.role})`).join(" · ")}</p></div>
+      <div className="panel"><h3>Ajouter un canevas Word</h3><form className="stack-form" onSubmit={uploadTemplate}><input name="name" placeholder="Nom du canevas" required /><input name="version" defaultValue="1" placeholder="Version" /><input name="file" type="file" accept=".docx" required /><textarea name="field_mapping_json" defaultValue={'{"objet":"{{objet}}","corps":"tag:corps"}'} rows={4} aria-label="Mapping des champs" /><small className="muted">Cibles acceptées : marqueur exact, <code>tag:nom</code> ou <code>bookmark:nom</code>.</small><button className="primary" type="submit"><Upload size={16} /> Importer le canevas</button></form><p className="muted mini-list">{templates.length ? templates.map((item) => `${item.name} v${item.version}`).join(" · ") : "Aucun canevas."}</p></div>
+    </div>
+    {error && <p className="error admin-error">{error}</p>}
+  </section>;
 }
 
 export default function App() {

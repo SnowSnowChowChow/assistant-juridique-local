@@ -11,9 +11,20 @@ port de la box et aucun certificat HTTPS ne sont configurés ici.
 
 ## Instance préparée sur ce poste
 
-L'instance locale utilise **Qwen 3.5 9B dans Ollama sur le GPU** et réutilise les
-poids déjà installés sur Windows, montés en lecture seule. Son adresse est
-**http://127.0.0.1:8010**. Depuis la racine du projet :
+Le profil documentaire est **en service local sur http://127.0.0.1:8010**.
+Sa construction, sa recette réelle et sa bascule sont validées techniquement.
+Ouvrir cette adresse et créer le premier compte administrateur : aucun compte
+Windows n'a été repris.
+
+Ollama utilise **Qwen 3.8 27B**
+(`hf.co/unsloth/Qwen3.8-27B-GGUF:UD-IQ3_S`) pour choisir les passages, avec les
+poids Windows montés en lecture seule. Au contrôle, il est entièrement sur le
+GPU, avec **14 250 Mio utilisés sur 16 380 Mio** et un contexte de **32 768
+tokens**. Le **27B prépare la requête courte et choisit les sources**. Qwen 3.5
+9B reste configuré comme modèle secondaire Flash expérimental, sans être
+utilisé par le parcours documentaire normal. BGE-M3 et le reranker utilisent
+le CPU. Depuis la racine du projet, les commandes suivantes utilisent le
+profil enregistré dans `.docker.env` :
 
 ```powershell
 .\scripts\run-docker.ps1 -Action Check
@@ -25,11 +36,34 @@ Le script lit `.docker.env` et ajoute automatiquement l'override de modèles en
 lecture seule lorsque `OLLAMA_EXISTING_MODELS` y est renseigné. Le port indiqué
 par `APP_PORT` dans ce fichier est celui à ouvrir dans le navigateur.
 
-L'inférence GPU et une conversion PDF LibreOffice ont été vérifiées sur des
-données fictives. Le [compte rendu](VERIFICATION.md) précise leurs limites.
-L'index reste `hash`, le corpus Linux est neuf et la synchronisation automatique
-est désactivée. Le passage à BGE, les appels réels aux API et les canevas métier
-doivent encore être validés.
+La reprise du 5 octobre conserve **319 documents, 320 versions et 18 988
+passages BGE-M3**, avec reclassement sur CPU. La comparaison intégrale des
+**13 104 318 caractères** et les accès authentifiés Légifrance/Judilibre ont
+réussi. Le nouveau volume contient un canevas à quatre champs et aucune donnée
+de compte ou de conversation. Le [compte rendu](VERIFICATION.md) consigne les
+contrôles et leurs limites.
+
+Deux recettes de six questions ont révélé des erreurs matérielles dans
+l'analyse libre. Le profil Docker utilise donc `ANSWER_MODE=documentary` : le
+modèle prépare une recherche courte et choisit uniquement des identifiants de
+sources ; le serveur affiche leurs passages complets. Il ne reprend aucun
+texte juridique libre du modèle. Les clarifications sont fixes. Le choix des
+passages peut néanmoins être incomplet ou hors sujet ; ce mode ne valide pas
+leur applicabilité ni une décision individuelle.
+
+La recette documentaire du 27B obtient six rendus exacts : passages utiles sur
+congés, CITIS, protection fonctionnelle et discipline ; abstentions sur temps
+de travail et exécution d'un jugement. Les délais mesurés sont d'environ
+32 à 63 secondes. Les tests backend obtiennent 201 réussites et un test ignoré.
+Ces contrôles valident le fonctionnement annoncé, sans garantir l'exhaustivité
+du corpus ou les délais à cinq utilisateurs.
+
+Le mode `ANSWER_MODE=analysis` reste expérimental et n'est pas validé
+juridiquement. Il demeure le défaut de l'installation Windows existante.
+
+## Reprise du corpus et recherche réelle
+
+Le profil BGE-M3, les secrets PISTE, la migration sélective, la reconstruction de tous les vecteurs et le retour arrière sont décrits dans [MISE_EN_SERVICE_DOCKER.md](MISE_EN_SERVICE_DOCKER.md). Le démarrage d’un nouveau clone ci-dessous commence volontairement avec un corpus vide et des modèles simulés ; il ne remplace pas cette procédure de reprise.
 
 ## Prérequis
 
@@ -49,10 +83,14 @@ Depuis la racine du projet dans PowerShell :
 ```powershell
 .\scripts\run-docker.ps1 -Action Check
 .\scripts\run-docker.ps1 -Action Test
+.\scripts\run-docker.ps1 -Action Build
 .\scripts\run-docker.ps1 -Action Start
 ```
 
 Le script crée `.docker.env` à partir de `docker.env.example` s'il est absent.
+`Build` construit l’image ; `Start` démarre l’image existante sans la remplacer.
+Après une modification du code, utiliser `Build` avant `Start`. Un retour arrière
+utilise directement `Start` avec l’image précédente conservée.
 Le réglage initial est `runtime-core`, LLM simulé et index `hash` : il sert à
 valider le conteneur, les comptes et les canevas. **Ce n'est pas le profil cible
 de recherche juridique par le sens.** La collecte automatique est désactivée.
@@ -77,10 +115,13 @@ L'application PISTE doit posséder les souscriptions production Légifrance et
 Judilibre. L'accès OAuth nécessite le `client_id` et le `client_secret` ; la
 présence de ces valeurs ne garantit pas les droits effectifs ni les quotas.
 
-1. Copier `docker/piste.example.json` vers `docker/secrets/piste.json`.
-2. Renseigner les identifiants PISTE dans ce fichier local. Restreindre ses droits
-   d'accès au compte qui administre le poste. Ne pas les placer dans le frontend.
-3. Régler `PISTE_CREDENTIALS_FILE=/run/secrets/piste.json` dans `.docker.env`.
+1. Sur ce poste, utiliser `scripts/export-piste-docker.ps1` depuis le compte
+   Windows détenteur des identifiants DPAPI. Il crée le fichier protégé
+   `.secrets/docker/piste.json` sans afficher les valeurs.
+2. Sur un autre poste, préparer le même fichier depuis `docker/piste.example.json`
+   dans un dossier privé dont les droits sont restreints avant sa saisie.
+3. Régler `DOCKER_SECRETS_DIR=./.secrets/docker` et
+   `PISTE_CREDENTIALS_FILE=/run/secrets/piste.json` dans `.docker.env`.
 4. Recréer le service : `docker compose --env-file .docker.env up -d app`.
 
 Le répertoire est monté en lecture seule ; aucun secret n'est copié dans l'image.
@@ -102,8 +143,9 @@ Modifier `.docker.env` :
 DOCKER_APP_TARGET=runtime-rag
 EMBEDDING_PROVIDER=bge-m3
 LLM_BASE_URL=http://ollama:11434/v1
-LLM_MODEL=qwen3.5:9b
+LLM_MODEL=hf.co/unsloth/Qwen3.8-27B-GGUF:UD-IQ3_S
 LLM_FLASH_MODEL=qwen3.5:9b
+ANSWER_MODE=documentary
 ```
 
 Puis :
@@ -126,6 +168,8 @@ docker compose --env-file .docker.env --profile gpu exec ollama ollama pull qwen
 Le script ne lance jamais cette commande. Le port 11434 reste uniquement dans
 le réseau Docker. Un seul modèle chargé et une seule génération parallèle sont
 prévus pour limiter l'utilisation des 16 Go de mémoire GPU.
+Le modèle 27B installé sur ce poste est réutilisé ; le passage
+du 9B au 27B ne change pas les vecteurs BGE et ne demande pas de réindexation.
 
 Pour réutiliser les modèles déjà installés sur Windows **sans téléchargement**,
 ajouter leur chemin absolu dans `.docker.env` :
@@ -148,15 +192,22 @@ impossibles puisque ce montage est en lecture seule. Utiliser
 reste possible pendant la validation du conteneur.
 
 Les bibliothèques du stage `runtime-rag` sont verrouillées par le `uv.lock`
-actuel. BGE et le reranker sont exécutés sur CPU par le code, mais le verrouillage
-actuel de PyTorch inclut aussi des dépendances CUDA Linux : cette image optionnelle
-est volumineuse. Un verrouillage CPU dédié reste une optimisation du plan.
-Les poids BGE seront téléchargés au premier usage dans `model-cache` ; prévoir
-ce téléchargement avant la recette et le fonctionnement hors ligne.
+actuel, avec PyTorch CPU sans les dépendances CUDA Linux. BGE et le reranker
+s’exécutent sur le processeur. Télécharger explicitement leurs révisions dans
+`model-cache` avant la reconstruction, comme indiqué dans le guide de reprise.
 
 Après contrôle du corpus et des accès, régler `AUTOMATIC_SOURCE_SYNC=true` pour
-activer la collecte administrative prévue dans le code. Cela ne planifie pas
-encore tous les connecteurs PISTE.
+activer les trois sources séquentielles toutes les 24 heures : Légifrance,
+Judilibre et justice administrative. Les plafonds et états de collecte restent
+visibles ; le rattrapage historique depuis 2007 reste manuel.
+
+Ce réglage est activé sur le profil repris. Au contrôle du **5 octobre 2026 à
+13:17:57 UTC**, la collecte `legifrance:auto`, commencée à 13:16:55 UTC, est
+encore en cours. Le runtime confirme l'authentification PISTE et l'accès
+Légifrance ; Judilibre et justice administrative sont encore non renseignés
+dans cet état runtime, malgré les contrôles CLI antérieurs réussis des trois
+sources. Une source vérifiée n'est pas une collecte terminée : suivre les
+résultats dans Administration avant d'annoncer la couverture mise à jour.
 
 ## Variante : conserver Ollama sur Windows
 
@@ -174,6 +225,12 @@ L'export PDF utilise LibreOffice, avec un profil temporaire propre à chaque
 document et un délai maximal. Sous Windows hors Docker, le réglage `auto`
 conserve l'export Microsoft Word.
 
+Dans le mode documentaire, le chat ne génère pas automatiquement de courrier
+Word. L'écran Documents permet toujours de remplir manuellement les quatre
+champs du canevas repris. Celui-ci conserve sa date originale **28/02/2025** ;
+un corps long peut produire une page blanche. Ces limites doivent être
+corrigées ou contrôlées sur le fichier avant transmission.
+
 Les polices Carlito/Caladea présentes dans l'image sont des substitutions :
 LibreOffice peut paginer autrement que Word. La présence d'un PDF valide ne
 garantit pas une mise en page identique. Chaque canevas précis doit être relu
@@ -186,7 +243,7 @@ La conversion suit les [paramètres officiels LibreOffice](https://help.libreoff
 
 ## Données, sauvegardes et versions
 
-La base Docker est neuve et utilise trois volumes nommés :
+Un nouveau clone utilise trois volumes nommés par défaut :
 
 | Volume | Contenu |
 |---|---|
@@ -194,10 +251,21 @@ La base Docker est neuve et utilise trois volumes nommés :
 | `rag-juridique_model-cache` | Modèles BGE téléchargés et caches |
 | `rag-juridique_ollama-models` | Modèles Ollama |
 
+La reprise réelle utilise un volume distinct,
+`rag-juridique_app-data-semantic-20261005`. Son archive protégée du 5 octobre
+est `data/backups/docker-20261005-143349/volume.tar.gz` ; elle inclut la clé
+Linux nécessaire aux pièces et au canevas chiffrés. Les poids de modèles et
+les identifiants PISTE du disque hôte restent à sauvegarder séparément.
+
 **Ne pas monter le `data/` Windows existant dans le conteneur.** La base contient
 des chemins Windows et les pièces peuvent dépendre d'une clé DPAPI liée au
 compte Windows. La reprise de ces données exige une migration explicite ; un
 simple copier-coller ne suffit pas.
+
+Le corpus repris reste ciblé : le CJA autour de L. 911 et les textes
+complémentaires sur les congés et leurs reports ne sont pas complets. Les dates
+de collecte ne prouvent pas la validité historique. Aucun essai à cinq
+utilisateurs ni accès Internet n'est déclaré validé par cette reprise.
 
 Pour arrêter : `run-docker.ps1 -Action Stop`. Le script conserve les volumes.
 Ne pas utiliser `docker compose down --volumes` sans sauvegarde validée : cela

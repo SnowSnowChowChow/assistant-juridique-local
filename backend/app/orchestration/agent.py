@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Sequence
 from datetime import date
 
@@ -9,7 +10,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.orchestration.citations import fail_closed, validate_citations
 from app.orchestration.clarification import assess_case_clarification, clarification_needed
+from app.orchestration.grounding import (
+    GroundingSelectionError,
+    parse_selection,
+    render_documentary_answer,
+    selection_messages,
+)
 from app.orchestration.institution import staff_retrieval_query
+from app.orchestration.search_query import parse_query, query_messages
 from app.orchestration.terminology import terminology_instruction
 from app.providers.interfaces import Evidence, LLMProvider
 from app.rag.retrieval import HybridRetriever
@@ -22,6 +30,25 @@ fournies. N'inventez aucun article, numéro, date, juridiction ou lien. Si une s
 pas d'établir un point précis, écrivez exactement : « Je ne dispose pas d'une source suffisamment
 fiable pour confirmer ce point. » N'étendez jamais cet avertissement à toute la réponse si les
 sources permettent d'établir une règle générale ou une réponse conditionnelle.
+
+Contrôle de fidélité obligatoire avant rédaction : pour chaque règle retenue, vérifiez dans
+le passage cité son bénéficiaire, son champ d'application, ses conditions et ses exceptions.
+Une règle applicable à une personne détenue ne s'applique jamais, par analogie, au personnel
+qui la surveille. Une règle exclusivement territoriale, hospitalière, propre aux stagiaires,
+aux contractuels ou au temps non complet ne peut pas être transposée au titulaire de l'État
+à temps complet. Ne décrivez ces autres régimes que si la question demande leur comparaison.
+Un passage sur une exception ou un droit voisin ne prouve pas le droit général sous-jacent.
+Ne simplifiez pas une condition décisive et n'ajoutez jamais « automatiquement » si le passage
+ne l'établit pas. Dans une décision, distinguez les demandes d'une partie, les motifs retenus
+et le dispositif du juge : une demande citée dans l'exposé n'est pas une règle jugée.
+
+Aucune durée, quantité, formule de calcul, délai ou procédure ne peut être ajoutée si les
+passages pertinents ne la donnent pas expressément. Les mots « souvent », « généralement »,
+« habituellement » ou « probablement » n'autorisent pas à compléter de mémoire un point
+manquant. Si un chiffre manque, donnez la réserve ciblée, sans proposer de chiffre supposé.
+Chaque citation doit soutenir exactement l'affirmation qui la précède ; le simple voisinage
+du sujet ou un renvoi à un décret absent ne suffisent pas. Les extraits hors sujet doivent
+être écartés, même lorsqu'ils figurent dans la liste fournie.
 
 Avant de conclure sur un dossier concret, vérifiez les faits qui peuvent changer le régime,
 la démarche ou la solution : qualité et statut des personnes, organisme compétent, dates,
@@ -83,6 +110,9 @@ Structure obligatoire : Règle de droit ; Textes applicables ; Jurisprudence ; A
 Application au cas ; Incertitudes ; Conclusion. Chaque affirmation juridique substantielle doit
 se terminer par une ou plusieurs citations [S1], [S2], etc. Distinguez la règle, l'interprétation
 et l'application. Rappelez brièvement qu'une validation humaine est nécessaire.
+Restez concis, sans répéter les mêmes règles dans chaque rubrique. Pour un point sans source
+pertinente, utilisez l'avertissement exact demandé ; n'y attachez pas une citation artificielle.
+Ne transformez jamais une réserve en une conclusion affirmative dans la rubrique suivante.
 
 Exception de rédaction : lorsqu'on vous demande explicitement de rédiger un e-mail, un courriel,
 une réponse à envoyer, une lettre ou un message, fournissez directement un texte prêt à être envoyé.
@@ -117,6 +147,31 @@ un arrêt de travail ou un CMO à un CITIS. Présentez les conditions et vérifi
 pas un statut définitif à saisir sur les seuls faits rapportés."""
 
 
+def source_temporal_context(item: Evidence) -> str:
+    """Sépare une date de collecte des bornes d'application effectivement renseignées."""
+    metadata = item.metadata
+    collected = metadata.get("retrieved_at") or "non renseignée"
+    publication = metadata.get("publication_date") or "non renseignée"
+    publication_context = (
+        f"décision : {item.decision_date.isoformat()}"
+        if item.decision_date else f"publication : {publication}"
+    )
+    effective_from = metadata.get("effective_from") or "inconnue"
+    effective_to = metadata.get("effective_to") or "inconnue"
+    applicable_date = metadata.get("applicable_date") or "non précisée"
+    reference_date = metadata.get("reference_date") or applicable_date
+    applicability = (
+        "bornes temporelles renseignées et compatibles avec la date de référence"
+        if metadata.get("applicability_verified") is True
+        else "applicabilité historique non vérifiée"
+    )
+    return (
+        f"collecte : {collected} ; {publication_context} ; "
+        f"application du {effective_from} au {effective_to} ; "
+        f"date demandée : {applicable_date} ; date de référence : {reference_date} ; {applicability}"
+    )
+
+
 class LegalAgent:
     def __init__(
         self, llm: LLMProvider, retriever: HybridRetriever, files: EncryptedFileStore
@@ -140,6 +195,13 @@ class LegalAgent:
         previous_questions: str = "",
     ) -> tuple[str, list[Evidence], bool]:
         selected_model = self.settings.llm_flash_model if flash else self.settings.llm_model
+        documentary = self.settings.answer_mode == "documentary"
+        if documentary and re.fullmatch(r"\s*(bonjour|bonsoir|salut|merci|hello)[!?.\s]*", question, re.I):
+            return (
+                "Bonjour. Posez votre question pour retrouver les passages du corpus officiel. "
+                "Cette version présente les sources ; l'analyse juridique rédigée reste expérimentale.",
+                [], False,
+            )
         preliminary_question = (
             clarification_needed(
                 question,
@@ -155,7 +217,7 @@ class LegalAgent:
         if self.settings.organization_unit.casefold() == "drhrs":
             clarification_context += "\n" + terminology_instruction()
         try:
-            model_question = await assess_case_clarification(
+            model_question = None if documentary else await assess_case_clarification(
                 self.llm,
                 question,
                 clarification_details,
@@ -171,11 +233,19 @@ class LegalAgent:
             return model_question, [], True
         if clarification_details:
             question = f"{question}\n\nPrécisions fournies par l'utilisateur : {clarification_details}"
+        lexical_query = None
+        if documentary:
+            raw_query = await self.llm.complete(
+                query_messages(question), temperature=0.0, thinking=False,
+                model=selected_model, max_tokens=128,
+            )
+            lexical_query = parse_query(raw_query, question)
         retrieved = await self.retriever.search(
             db,
             staff_retrieval_query(question, self.settings.public_service_branch),
             applicable_date=applicable_date,
             limit=10,
+            **({"lexical_query": lexical_query} if lexical_query else {}),
         )
         evidence = [
             Evidence(
@@ -189,10 +259,37 @@ class LegalAgent:
                 decision_number=item.decision_number,
                 decision_date=item.decision_date,
                 score=item.score,
-                metadata={**item.metadata, "chunk_id": item.id},
+                metadata={**item.metadata, "chunk_id": item.id, "lexical_query": lexical_query},
             )
             for index, item in enumerate(retrieved, start=1)
         ]
+        if documentary:
+            selected_ids: list[str] = []
+            if evidence:
+                raw_selection = await self.llm.complete(
+                    selection_messages(question, evidence),
+                    temperature=0.0, thinking=False, model=selected_model, max_tokens=256,
+                )
+                try:
+                    selected_ids = parse_selection(raw_selection, evidence)
+                except GroundingSelectionError:
+                    logging.getLogger(__name__).warning(
+                        "La sélection documentaire a été refusée : réponse structurée invalide."
+                    )
+            answer = render_documentary_answer(selected_ids, evidence)
+            if attachments:
+                answer = (
+                    "Les pièces jointes ne sont pas analysées dans ce mode documentaire. "
+                    "Les passages ci-dessous proviennent du corpus indexé.\n\n" + answer
+                )
+            if re.search(r"\b(rédig\w*|redig\w*|courrier|courriel|lettre|docx|word)\b|e-mail", question, re.I):
+                answer = (
+                    "La rédaction automatique d'un courrier juridique reste expérimentale dans cette "
+                    "version. Pour utiliser le canevas Word, ouvrez Documents et renseignez ses champs "
+                    "avec un texte vérifié. Les passages ci-dessous peuvent vous aider à le préparer.\n\n"
+                    + answer
+                )
+            return answer, evidence, False
         # Le modèle dispose de 32K tokens. On réserve un tiers à son raisonnement
         # et à sa réponse, et on borne les entrées à environ deux tiers. Le calcul
         # en caractères est volontairement prudent pour les textes juridiques français.
@@ -217,6 +314,7 @@ class LegalAgent:
             + f" — type de source : {item.source_type}; catégorie : {item.metadata.get('category') or 'non renseignée'}"
             + (f" — {item.article}" if item.article else "")
             + (f" — version {item.metadata['version']}" if item.metadata.get("version") else "")
+            + " — " + source_temporal_context(item)
             + f"\n{item.text[:per_source_budget]}"
             + (
                 "\n[Extrait juridique tronqué pour respecter le budget de contexte.]"
@@ -229,6 +327,15 @@ class LegalAgent:
             f"Date d'applicabilité demandée : {applicable_date.isoformat()}."
             if applicable_date
             else "Aucune date historique explicite n'a été demandée."
+        )
+        date_instruction += (
+            " La date de version ou de récupération indique une collecte, jamais une entrée en vigueur. "
+            "Si l'applicabilité est inconnue, ne présentez pas l'extrait comme un texte établi à la date "
+            "demandée : indiquez que sa validité historique n'est pas vérifiée et qu'une version datée "
+            "doit être recherchée. Ne comblez pas cette lacune par une règle inventée. Une décision "
+            "postérieure à la date demandée ne pouvait pas être connue à cette date ; distinguez une "
+            "évolution ultérieure du droit applicable au moment des faits. Des bornes temporelles "
+            "compatibles ne valident pas, à elles seules, la conclusion juridique."
         )
         user_prompt = (
             f"Question :\n{question}\n\n{date_instruction}\n\n"
@@ -263,7 +370,11 @@ class LegalAgent:
                 "Chaque paragraphe des rubriques Règle de droit, Textes applicables, Jurisprudence, "
                 "Analyse, Application au cas et Conclusion doit impérativement se terminer par une "
                 "citation au format exact [S1] ou [S2] (un identifiant entre crochets, sans URL, "
-                "sans tiret et sans autre texte dans les crochets). Conservez toute règle générale "
+                "sans tiret et sans autre texte dans les crochets), sauf le paragraphe signalant "
+                "précisément une absence de source par l'avertissement exact demandé. Ne fabriquez "
+                "aucune citation pour combler cette absence. Vérifiez le bénéficiaire, le versant, "
+                "les conditions complètes et le dispositif de chaque source ; ne transposez "
+                "aucun autre régime et n'ajoutez aucun chiffre absent des passages. Conservez toute règle générale "
                 "ou conditionnelle que les extraits justifient ; ne remplacez que les points précis "
                 "non couverts par : « Je ne dispose pas d'une source suffisamment fiable pour "
                 "confirmer ce point. » Ne citez jamais une source qui n'est pas dans la liste. "

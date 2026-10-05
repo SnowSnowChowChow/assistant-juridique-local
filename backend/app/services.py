@@ -14,6 +14,7 @@ from app.legal_sources import LegalSyncService, PisteClient
 from app.orchestration.agent import LegalAgent
 from app.providers.local import LocalOpenAICompatibleLLM, build_embedding_provider, build_reranker
 from app.rag import HybridRetriever, LegalIngestor, QdrantVectorStore
+from app.rag.profile import profile_for_provider
 from app.storage.encrypted_files import EncryptedFileStore
 
 
@@ -24,13 +25,16 @@ class ServiceContainer:
         self.files = EncryptedFileStore(settings)
         self.extractors = ExtractorRegistry()
         self.scanner = build_malware_scanner(settings)
-        self.embeddings = build_embedding_provider(settings)
-        self.reranker = build_reranker(settings)
+        self.model_lock = asyncio.Lock()
+        self.corpus_lock = asyncio.Lock()
+        self.embeddings = build_embedding_provider(settings, model_lock=self.model_lock)
+        self.reranker = build_reranker(settings, model_lock=self.model_lock)
+        self.index_profile = profile_for_provider(self.embeddings, settings)
         self.vectors = QdrantVectorStore(
-            settings.qdrant_path, self.embeddings.dimension, collection="legal_chunks_v1"
+            settings.qdrant_path, self.embeddings.dimension, profile=self.index_profile
         )
         self.retriever = HybridRetriever(self.embeddings, self.vectors, self.reranker)
-        self.ingestor = LegalIngestor(self.embeddings, self.vectors)
+        self.ingestor = LegalIngestor(self.embeddings, self.vectors, corpus_lock=self.corpus_lock)
         self.piste = PisteClient(settings)
         self.sync = LegalSyncService(self.ingestor, self.piste)
         self.llm = LocalOpenAICompatibleLLM(settings)

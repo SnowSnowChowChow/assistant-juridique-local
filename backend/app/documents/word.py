@@ -59,10 +59,46 @@ class OpenXmlTemplateRenderer(TemplateRenderer):
                 counts[selector] = self._replace_bookmarks(root, selector[9:], value)
             else:
                 counts[selector] = self._replace_markers(root, selector, value)
+        if not any(counts.values()):
+            return payload, counts
+        self._materialize_line_breaks(root)
         return (
             etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True),
             counts,
         )
+
+    def _materialize_line_breaks(self, root: etree._Element) -> None:
+        """Word attend w:br : un LF littéral dans w:t devient un espace.
+
+        Chaque ligne reste dans le même run, avec sa police et ses propriétés.
+        Les lignes vides deviennent des sauts consécutifs ; aucun paragraphe
+        existant du canevas n'est créé, fusionné ou supprimé.
+        """
+        space_attribute = "{http://www.w3.org/XML/1998/namespace}space"
+        for node in root.xpath(".//w:t", namespaces={"w": W_NS}):
+            content = (node.text or "").replace("\r\n", "\n").replace("\r", "\n")
+            if "\n" not in content:
+                continue
+            parent = node.getparent()
+            if parent is None:
+                continue
+            lines = content.split("\n")
+            attributes = dict(node.attrib)
+            attributes[space_attribute] = "preserve"
+            tail = node.tail
+            node.text = lines[0]
+            node.set(space_attribute, "preserve")
+            node.tail = None
+            position = parent.index(node) + 1
+            last = node
+            for line in lines[1:]:
+                parent.insert(position, etree.Element(f"{{{W_NS}}}br"))
+                following = etree.Element(f"{{{W_NS}}}t", attrib=attributes)
+                following.text = line
+                parent.insert(position + 1, following)
+                position += 2
+                last = following
+            last.tail = tail
 
     def _replace_markers(self, root: etree._Element, marker: str, value: str) -> int:
         if not marker:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Literal
 
@@ -11,8 +12,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import AuthContext, authenticate, require_csrf
+from app.cancellation import await_completion
 from app.documents import UnsafeDocumentError, validate_document
 from app.domain.schemas import AttachmentView
+from app.rag.transactions import rollback_corpus_write
 from app.services import ServiceContainer, get_services
 from app.storage.database import get_session
 from app.storage.models import Attachment, AuditEvent, Conversation
@@ -73,45 +76,66 @@ async def upload_document(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
         ) from exc
-    encrypted_path = services.files.put("attachments", data)
-    extracted_path = services.files.put("extracted", extracted.encode("utf-8"))
-    attachment = Attachment(
-        owner_id=context.user.id,
-        conversation_id=conversation_id,
-        filename=filename,
-        content_type=file.content_type or "application/octet-stream",
-        size=len(data),
-        sha256=hashlib.sha256(data).hexdigest(),
-        encrypted_path=encrypted_path,
-        extracted_path=extracted_path,
-        category=category,
-    )
-    db.add(attachment)
-    await db.flush()
-    db.add(
-        AuditEvent(
-            actor_id=context.user.id,
-            action="document.upload",
-            target_type="attachment",
-            target_id=attachment.id,
-            metadata_json=json.dumps(
-                {"category": category, "size": len(data), "sha256": attachment.sha256},
-                ensure_ascii=False,
-            ),
-        )
-    )
-    if category == "reference":
-        await services.ingestor.ingest(
-            db,
-            title=filename,
-            content=extracted,
-            category="documentation_interne",
-            source="interne",
-            external_id=f"internal:{attachment.sha256}",
-            is_internal=True,
-        )
-    else:
-        await db.commit()
+    encrypted_path = None
+    extracted_path = None
+    ingest_result = None
+    commit_task = None
+    # Prendre le verrou avant le premier flush SQLite évite un cycle avec sync.
+    async with services.corpus_lock if category == "reference" else nullcontext():
+        try:
+            encrypted_path = services.files.put("attachments", data)
+            extracted_path = services.files.put("extracted", extracted.encode("utf-8"))
+            attachment = Attachment(
+                owner_id=context.user.id,
+                conversation_id=conversation_id,
+                filename=filename,
+                content_type=file.content_type or "application/octet-stream",
+                size=len(data),
+                sha256=hashlib.sha256(data).hexdigest(),
+                encrypted_path=encrypted_path,
+                extracted_path=extracted_path,
+                category=category,
+            )
+            # Le calcul CPU de la référence précède toute écriture SQLite,
+            # y compris celle de la pièce jointe et de son événement d'audit.
+            if category == "reference":
+                ingest_result = await services.ingestor.ingest(
+                    db,
+                    title=filename,
+                    content=extracted,
+                    category="documentation_interne",
+                    source="interne",
+                    external_id=f"internal:{attachment.sha256}",
+                    is_internal=True,
+                )
+            db.add(attachment)
+            await db.flush()
+            db.add(
+                AuditEvent(
+                    actor_id=context.user.id,
+                    action="document.upload",
+                    target_type="attachment",
+                    target_id=attachment.id,
+                    metadata_json=json.dumps(
+                        {"category": category, "size": len(data), "sha256": attachment.sha256},
+                        ensure_ascii=False,
+                    ),
+                )
+            )
+            commit_task = asyncio.create_task(db.commit())
+            await await_completion(commit_task)
+        except BaseException:
+            try:
+                await await_completion(rollback_corpus_write(db, services.ingestor, ingest_result, commit_task))
+            finally:
+                # If commit was attempted, files may already be referenced by
+                # durable SQL rows. Keep them until the outcome is reconciled.
+                if commit_task is None:
+                    if encrypted_path is not None:
+                        services.files.delete(encrypted_path, "attachments")
+                    if extracted_path is not None:
+                        services.files.delete(extracted_path, "extracted")
+            raise
     await db.refresh(attachment)
     return AttachmentView.model_validate(attachment)
 

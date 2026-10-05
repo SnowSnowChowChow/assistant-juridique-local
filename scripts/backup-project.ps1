@@ -6,6 +6,22 @@ $taskProjectRoot = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)
 $taskStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $taskBackupRoot = Join-Path $taskProjectRoot "data\backups\$taskStamp"
 New-Item -ItemType Directory -Path $taskBackupRoot | Out-Null
+# Le nouveau répertoire contiendra des secrets : restreindre son accès avant la copie.
+if ($env:OS -eq 'Windows_NT') {
+    $taskBackupIdentity = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $taskBackupAcl = [Security.AccessControl.DirectorySecurity]::new()
+    $taskBackupAcl.SetAccessRuleProtection($true, $false)
+    $taskBackupAcl.SetOwner($taskBackupIdentity)
+    $taskBackupInheritance = [Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit
+    foreach ($taskBackupSid in @($taskBackupIdentity, [Security.Principal.SecurityIdentifier]::new('S-1-5-18'), [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))) {
+        $taskBackupAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            $taskBackupSid, [Security.AccessControl.FileSystemRights]::FullControl,
+            $taskBackupInheritance, [Security.AccessControl.PropagationFlags]::None,
+            [Security.AccessControl.AccessControlType]::Allow
+        ))
+    }
+    Set-Acl -LiteralPath $taskBackupRoot -AclObject $taskBackupAcl
+}
 $taskSourceRoot = Join-Path $taskBackupRoot 'source'
 New-Item -ItemType Directory -Path $taskSourceRoot | Out-Null
 
@@ -41,7 +57,7 @@ try {
             Copy-Item -LiteralPath $taskSourcePath -Destination $taskTargetPath
         }
     }
-    foreach ($taskDataName in @('attachments', 'generated', 'templates', 'secrets')) {
+    foreach ($taskDataName in @('attachments', 'extracted', 'generated', 'templates', 'secrets')) {
         $taskSourcePath = Join-Path $taskProjectRoot "data\$taskDataName"
         if (Test-Path -LiteralPath $taskSourcePath -PathType Container) {
             Copy-Item -LiteralPath $taskSourcePath -Destination (Join-Path $taskBackupRoot $taskDataName) -Recurse
@@ -52,6 +68,10 @@ try {
         $taskDockerBackupRoot = Join-Path $taskBackupRoot 'docker'
         New-Item -ItemType Directory -Force -Path $taskDockerBackupRoot | Out-Null
         Copy-Item -LiteralPath $taskDockerSecrets -Destination (Join-Path $taskDockerBackupRoot 'secrets') -Recurse
+    }
+    $taskPrivateSecrets = Join-Path $taskProjectRoot '.secrets'
+    if (Test-Path -LiteralPath $taskPrivateSecrets -PathType Container) {
+        Copy-Item -LiteralPath $taskPrivateSecrets -Destination (Join-Path $taskBackupRoot '.secrets') -Recurse
     }
     @(
         "Sauvegarde locale : $taskStamp",

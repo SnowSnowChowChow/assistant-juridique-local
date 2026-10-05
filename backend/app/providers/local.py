@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from app.cancellation import await_completion
 from app.config import Settings, get_settings
 from app.providers.interfaces import (
     EmbeddingProvider,
@@ -52,11 +53,16 @@ class HashEmbeddingProvider(EmbeddingProvider):
 
 
 class BGEEmbeddingProvider(EmbeddingProvider):
-    def __init__(self, model_name: str) -> None:
+    def __init__(
+        self, model_name: str, revision: str,
+        *, model_lock: asyncio.Lock | None = None,
+    ) -> None:
         self.model_name = model_name
+        self.revision = _validate_model_revision(revision)
         self.dimension = 1024
         self._model = None
         self._lock = asyncio.Lock()
+        self._model_lock = model_lock or asyncio.Lock()
 
     async def _get_model(self):  # type: ignore[no-untyped-def]
         async with self._lock:
@@ -65,20 +71,27 @@ class BGEEmbeddingProvider(EmbeddingProvider):
                     from sentence_transformers import SentenceTransformer
                 except ImportError as exc:
                     raise RuntimeError("Installez l'option rag : uv sync --extra rag") from exc
-                self._model = await asyncio.to_thread(
-                    SentenceTransformer, self.model_name, device="cpu"
-                )
+                async with self._model_lock:
+                    model_path = await _model_snapshot(self.model_name, self.revision)
+                    self._model = await await_completion(asyncio.to_thread(
+                        SentenceTransformer, model_path, device="cpu", local_files_only=True
+                    ))
+                    if self._model.get_sentence_embedding_dimension() != self.dimension:
+                        raise RuntimeError("La dimension du modèle BGE ne correspond pas au profil.")
         return self._model
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        if not texts:
+            return []
         model = await self._get_model()
-        encoded = await asyncio.to_thread(
-            model.encode,
-            list(texts),
-            normalize_embeddings=True,
-            batch_size=8,
-            show_progress_bar=False,
-        )
+        async with self._model_lock:
+            encoded = await await_completion(asyncio.to_thread(
+                model.encode,
+                list(texts),
+                normalize_embeddings=True,
+                batch_size=8,
+                show_progress_bar=False,
+            ))
         return [row.tolist() for row in encoded]
 
 
@@ -95,10 +108,15 @@ class LexicalReranker(Reranker):
 
 
 class BGEReranker(Reranker):
-    def __init__(self, model_name: str) -> None:
+    def __init__(
+        self, model_name: str, revision: str,
+        *, model_lock: asyncio.Lock | None = None,
+    ) -> None:
         self.model_name = model_name
+        self.revision = _validate_model_revision(revision)
         self._model = None
         self._lock = asyncio.Lock()
+        self._model_lock = model_lock or asyncio.Lock()
 
     async def _get_model(self):  # type: ignore[no-untyped-def]
         async with self._lock:
@@ -107,9 +125,11 @@ class BGEReranker(Reranker):
                     from FlagEmbedding import FlagReranker
                 except ImportError as exc:
                     raise RuntimeError("Installez l'option rag : uv sync --extra rag") from exc
-                self._model = await asyncio.to_thread(
-                    FlagReranker, self.model_name, use_fp16=False, devices=["cpu"]
-                )
+                async with self._model_lock:
+                    model_path = await _model_snapshot(self.model_name, self.revision)
+                    self._model = await await_completion(asyncio.to_thread(
+                        FlagReranker, model_path, use_fp16=False, devices=["cpu"]
+                    ))
         return self._model
 
     async def rerank(
@@ -119,7 +139,10 @@ class BGEReranker(Reranker):
             return []
         model = await self._get_model()
         pairs = [[query, item.text[:6000]] for item in evidence]
-        scores = await asyncio.to_thread(model.compute_score, pairs, normalize=True)
+        async with self._model_lock:
+            scores = await await_completion(asyncio.to_thread(
+                model.compute_score, pairs, normalize=True, batch_size=4, max_length=1024
+            ))
         if not isinstance(scores, list):
             scores = [scores]
         for item, score in zip(evidence, scores, strict=True):
@@ -280,15 +303,45 @@ class LocalOpenAICompatibleLLM(LLMProvider):
         )
 
 
-def build_embedding_provider(settings: Settings | None = None) -> EmbeddingProvider:
-    settings = settings or get_settings()
-    if settings.embedding_provider.casefold() == "bge-m3":
-        return BGEEmbeddingProvider(settings.embedding_model)
-    return HashEmbeddingProvider(settings.embedding_dimension)
+def _validate_model_revision(revision: str) -> str:
+    if not re.fullmatch(r"[0-9a-fA-F]{40}", revision):
+        raise ValueError("Une révision Hugging Face exacte (commit de 40 caractères) est requise.")
+    return revision.lower()
 
 
-def build_reranker(settings: Settings | None = None) -> Reranker:
+async def _model_snapshot(model_name: str, revision: str) -> str:
+    from huggingface_hub import snapshot_download
+
+    return await asyncio.to_thread(
+        snapshot_download,
+        repo_id=model_name,
+        revision=revision,
+        allow_patterns=["*.json", "*.model", "*.txt", "*.safetensors", "*.bin"],
+        ignore_patterns=["onnx/*", "assets/*", "imgs/*"],
+    )
+
+
+def build_embedding_provider(
+    settings: Settings | None = None, *, model_lock: asyncio.Lock | None = None,
+) -> EmbeddingProvider:
     settings = settings or get_settings()
     if settings.embedding_provider.casefold() == "bge-m3":
-        return BGEReranker(settings.reranker_model)
-    return LexicalReranker()
+        return BGEEmbeddingProvider(
+            settings.embedding_model, settings.embedding_revision, model_lock=model_lock
+        )
+    if settings.embedding_provider.casefold() == "hash":
+        return HashEmbeddingProvider(settings.embedding_dimension)
+    raise ValueError("Fournisseur d'embeddings inconnu ; choisissez bge-m3 ou hash (tests).")
+
+
+def build_reranker(
+    settings: Settings | None = None, *, model_lock: asyncio.Lock | None = None,
+) -> Reranker:
+    settings = settings or get_settings()
+    if settings.embedding_provider.casefold() == "bge-m3":
+        return BGEReranker(
+            settings.reranker_model, settings.reranker_revision, model_lock=model_lock
+        )
+    if settings.embedding_provider.casefold() == "hash":
+        return LexicalReranker()
+    raise ValueError("Fournisseur d'embeddings inconnu ; choisissez bge-m3 ou hash (tests).")
