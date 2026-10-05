@@ -101,7 +101,7 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [error, setError] = useState("");
   const [analysisMode, setAnalysisMode] = useState<AnalysisMode>("fast");
-  const [runtimeMode, setRuntimeMode] = useState({ answer_mode: "analysis", llm_model: "", llm_flash_model: "" });
+  const [runtimeMode, setRuntimeMode] = useState({ answer_mode: "unknown", llm_model: "", llm_flash_model: "" });
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -194,8 +194,10 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
     } catch (reason) { setError((reason as Error).message); }
   }
 
-  if (!activeId) return <section className="empty"><Scale size={40} /><h2>Votre espace d’analyse juridique</h2><p>Sélectionnez ou créez une conversation.</p></section>;
-  const progressLabel = progress < 20
+  if (!activeId) return <section className="empty"><Scale size={40} /><h2>{runtimeMode.answer_mode === "documentary" ? "Votre recherche documentaire" : "Votre espace de travail"}</h2><p>Sélectionnez ou créez une conversation.</p></section>;
+  const progressLabel = runtimeMode.answer_mode === "documentary"
+    ? "Recherche et sélection des passages du corpus"
+    : progress < 20
     ? "Mise en file et préparation de votre demande"
     : progress < 85
       ? analysisMode === "deep" ? "Recherche des sources et analyse approfondie" : analysisMode === "flash" ? "Recherche des sources et rédaction Flash" : "Recherche des sources et rédaction rapide"
@@ -228,7 +230,7 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
         {error && <p className="error">{error}</p>}<div ref={endRef} />
       </div>
       {attachments.length > 0 && <div className="attachment-chips">{attachments.map((item) => <span key={item.id}>{item.filename}<button type="button" onClick={() => setAttachments((current) => current.filter((candidate) => candidate.id !== item.id))} aria-label={`Retirer ${item.filename}`}><X size={13} /></button></span>)}</div>}
-      {runtimeMode.answer_mode !== "documentary" && <div className="analysis-mode" role="group" aria-label="Mode d’analyse">
+      {runtimeMode.answer_mode === "analysis" && <div className="analysis-mode" role="group" aria-label="Mode d’analyse">
         <button type="button" className={analysisMode === "flash" ? "active" : ""} disabled={busy} onClick={() => setAnalysisMode("flash")}><strong>Flash</strong><span>Réponses courtes et demandes simples</span></button>
         <button type="button" className={analysisMode === "fast" ? "active" : ""} disabled={busy} onClick={() => setAnalysisMode("fast")}><strong>Rapide</strong><span>Questions courantes, résumés et rédaction</span></button>
         <button type="button" className={analysisMode === "deep" ? "active" : ""} disabled={busy} onClick={() => setAnalysisMode("deep")}><strong>Analyse approfondie</strong><span>Dossiers complexes et comparaisons juridiques</span></button>
