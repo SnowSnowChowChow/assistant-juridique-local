@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import io
 import multiprocessing
+import os
+import shutil
 import subprocess
 import tempfile
 import zipfile
@@ -9,6 +11,7 @@ from pathlib import Path
 
 from lxml import etree
 
+from app.config import Settings, get_settings
 from app.providers.interfaces import TemplateRenderer
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -56,10 +59,46 @@ class OpenXmlTemplateRenderer(TemplateRenderer):
                 counts[selector] = self._replace_bookmarks(root, selector[9:], value)
             else:
                 counts[selector] = self._replace_markers(root, selector, value)
+        if not any(counts.values()):
+            return payload, counts
+        self._materialize_line_breaks(root)
         return (
             etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True),
             counts,
         )
+
+    def _materialize_line_breaks(self, root: etree._Element) -> None:
+        """Word attend w:br : un LF littéral dans w:t devient un espace.
+
+        Chaque ligne reste dans le même run, avec sa police et ses propriétés.
+        Les lignes vides deviennent des sauts consécutifs ; aucun paragraphe
+        existant du canevas n'est créé, fusionné ou supprimé.
+        """
+        space_attribute = "{http://www.w3.org/XML/1998/namespace}space"
+        for node in root.xpath(".//w:t", namespaces={"w": W_NS}):
+            content = (node.text or "").replace("\r\n", "\n").replace("\r", "\n")
+            if "\n" not in content:
+                continue
+            parent = node.getparent()
+            if parent is None:
+                continue
+            lines = content.split("\n")
+            attributes = dict(node.attrib)
+            attributes[space_attribute] = "preserve"
+            tail = node.tail
+            node.text = lines[0]
+            node.set(space_attribute, "preserve")
+            node.tail = None
+            position = parent.index(node) + 1
+            last = node
+            for line in lines[1:]:
+                parent.insert(position, etree.Element(f"{{{W_NS}}}br"))
+                following = etree.Element(f"{{{W_NS}}}t", attrib=attributes)
+                following.text = line
+                parent.insert(position + 1, following)
+                position += 2
+                last = following
+            last.tail = tail
 
     def _replace_markers(self, root: etree._Element, marker: str, value: str) -> int:
         if not marker:
@@ -142,6 +181,61 @@ class OpenXmlTemplateRenderer(TemplateRenderer):
         nodes[0].text = value
         for node in nodes[1:]:
             node.text = ""
+
+
+class LibreOfficePdfExporter:
+    """Export Linux avec un profil temporaire propre à chaque conversion."""
+
+    def __init__(self, executable: str = "soffice") -> None:
+        self.executable = executable
+
+    def export(self, docx: bytes, working_dir: Path, timeout_seconds: int = 110) -> bytes:
+        executable = shutil.which(self.executable)
+        if not executable:
+            raise RuntimeError("LibreOffice n'est pas disponible pour l'export PDF")
+        working_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="libreoffice-job-", dir=working_dir) as temp:
+            temp_dir = Path(temp).resolve()
+            source = temp_dir / "source.docx"
+            source.write_bytes(docx)
+            try:
+                result = subprocess.run(
+                    [
+                        executable,
+                        f"-env:UserInstallation={(temp_dir / 'profile').as_uri()}",
+                        "--headless",
+                        "--nologo",
+                        "--nodefault",
+                        "--norestore",
+                        "--convert-to",
+                        "pdf:writer_pdf_Export",
+                        "--outdir",
+                        str(temp_dir),
+                        str(source),
+                    ],
+                    capture_output=True,
+                    timeout=timeout_seconds,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise TimeoutError("L'export PDF LibreOffice a dépassé le délai maximal") from exc
+            target = temp_dir / "source.pdf"
+            if result.returncode != 0 or not target.is_file():
+                raise RuntimeError("LibreOffice n'a produit aucun PDF")
+            pdf = target.read_bytes()
+            if not pdf.startswith(b"%PDF-"):
+                raise RuntimeError("Le PDF produit par LibreOffice est invalide")
+            return pdf
+
+
+def build_pdf_exporter(settings: Settings | None = None):  # type: ignore[no-untyped-def]
+    settings = settings or get_settings()
+    provider = settings.pdf_exporter
+    if provider == "auto":
+        provider = "word" if os.name == "nt" else "libreoffice"
+    if provider == "word":
+        return WordPdfExporter()
+    return LibreOfficePdfExporter(settings.libreoffice_executable)
 
 
 class WordPdfExporter:

@@ -26,7 +26,9 @@ l'orchestrateur.
 - Le fournisseur `hash` sert aux tests hors ligne. Activer BGE-M3 pour une recherche réelle.
 - La synchronisation Légifrance indexe des instantanés datés des codes. La chronologie fine de
   chaque article sera complétée avec les endpoints de versions lors de la phase suivante.
-- Le connecteur open data de la justice administrative n'est pas encore activé.
+- La justice administrative est synchronisée depuis les archives XML open data officielles, avec
+  une fenêtre et un plafond configurables. Ce premier flux privilégie les thèmes RH ; il ne vise pas
+  l'exhaustivité historique de toutes les décisions.
 - Word doit s'exécuter dans une session Windows interactive pour l'export PDF.
 
 Le convertisseur PDF lance pour chaque export un processus Python isolé et une instance Word

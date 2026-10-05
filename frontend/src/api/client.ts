@@ -27,6 +27,7 @@ export type Message = {
   content: string;
   status: string;
   created_at: string;
+  response_seconds: number | null;
   sources: Source[];
 };
 
@@ -35,10 +36,62 @@ export type ConversationDetail = Conversation & { messages: Message[] };
 export type Job = {
   id: string;
   kind: string;
-  status: "queued" | "running" | "complete" | "failed";
+  status: "queued" | "running" | "complete" | "failed" | "cancelled";
   progress: number;
   result_json?: string;
   error?: string;
+  created_at?: string;
+};
+
+export type CorpusStats = {
+  documents: number;
+  versions: number;
+  chunks: number;
+  indexed_chunks: number;
+  profile_id: string;
+  semantic_ready: boolean;
+  answer_mode: "analysis" | "documentary";
+  index: {
+    state: "ready" | "empty" | "missing" | "mismatch" | "incomplete";
+    ready: boolean;
+    profile: { provider: string; model: string; revision: string; dimension: number };
+    reasons: string[];
+  };
+};
+
+export type OfficialSourcesStatus = {
+  automatic_enabled: boolean;
+  interval_hours: number;
+  authentication: {
+    configured: boolean;
+    validated: boolean;
+    checked_at: string | null;
+    last_success_at: string | null;
+    error: string | null;
+  };
+  sources: Array<{
+    id: string;
+    label: string;
+    automatic: boolean;
+    connection: {
+      configured: boolean;
+      validated: boolean | null;
+      checked_at: string | null;
+      last_success_at: string | null;
+      error: string | null;
+    };
+    last_complete_at: string | null;
+    last_run: {
+      status: string;
+      started_at: string | null;
+      completed_at: string | null;
+      errors: string[];
+      texts_added: number;
+      texts_modified: number;
+      cases_added: number;
+      cases_analyzed: number;
+    } | null;
+  }>;
 };
 
 function cookie(name: string): string {
@@ -69,9 +122,8 @@ export function watchJob(jobId: string, onUpdate: (job: Job) => void): () => voi
   source.addEventListener("job", (event) => {
     const job = JSON.parse((event as MessageEvent).data) as Job;
     onUpdate(job);
-    if (job.status === "complete" || job.status === "failed") source.close();
+    if (["complete", "failed", "cancelled"].includes(job.status)) source.close();
   });
   source.onerror = () => source.close();
   return () => source.close();
 }
-

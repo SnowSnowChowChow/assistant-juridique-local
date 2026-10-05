@@ -38,6 +38,8 @@ class LLMProvider(ABC):
         tools: Sequence[ToolDefinition] = (),
         temperature: float = 0.1,
         thinking: bool | None = None,
+        model: str | None = None,
+        max_tokens: int | None = None,
     ) -> str:
         raise NotImplementedError
 
@@ -47,8 +49,13 @@ class LLMProvider(ABC):
         *,
         temperature: float = 0.1,
         thinking: bool | None = None,
+        model: str | None = None,
+        max_tokens: int | None = None,
     ) -> AsyncIterator[str]:
-        yield await self.complete(messages, temperature=temperature, thinking=thinking)
+        yield await self.complete(
+            messages, temperature=temperature, thinking=thinking, model=model,
+            max_tokens=max_tokens,
+        )
 
 
 class EmbeddingProvider(ABC):
@@ -68,6 +75,14 @@ class Reranker(ABC):
 
 
 class VectorStore(ABC):
+    async def delete(self, ids: Sequence[str]) -> None:
+        """Annule les écritures d'un document dont la transaction SQL a échoué."""
+        raise NotImplementedError
+
+    async def mark_dirty(self) -> None:
+        """Bloque la recherche quand l'annulation des vecteurs est impossible."""
+        raise NotImplementedError
+
     @abstractmethod
     async def upsert(self, items: Sequence[tuple[str, list[float], dict[str, Any]]]) -> None:
         raise NotImplementedError

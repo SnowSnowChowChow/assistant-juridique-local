@@ -19,6 +19,10 @@ os.environ["LEGAL_LLM_BASE_URL"] = "mock://tests"
 os.environ["LEGAL_EMBEDDING_PROVIDER"] = "hash"
 os.environ["LEGAL_COOKIE_SECURE"] = "false"
 os.environ["LEGAL_MALWARE_SCANNER"] = "disabled"
+os.environ["LEGAL_ORGANIZATION_NAME"] = ""
+os.environ["LEGAL_ORGANIZATION_UNIT"] = ""
+os.environ["LEGAL_ORGANIZATION_DOMAIN"] = ""
+os.environ["LEGAL_PUBLIC_SERVICE_BRANCH"] = ""
 
 from app.main import app  # noqa: E402
 

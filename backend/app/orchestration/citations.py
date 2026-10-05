@@ -7,6 +7,7 @@ from app.providers.interfaces import Evidence
 
 CITATION_RE = re.compile(r"\[(S\d+)\]")
 HEADING_RE = re.compile(r"^#{1,6}\s+(.+)$")
+BOLD_HEADING_RE = re.compile(r"^\*\*(.+?)\*\*\s*(.*)$")
 NO_SOURCE_WARNING = "Je ne dispose pas d'une source suffisamment fiable pour confirmer ce point."
 SUBSTANTIVE_SECTIONS = ("règle", "textes", "jurisprudence", "analyse", "application", "conclusion")
 NON_LEGAL_BLOCKS = (
@@ -19,7 +20,13 @@ NON_LEGAL_BLOCKS = (
 
 
 def citation_keys(text: str) -> set[str]:
-    return set(CITATION_RE.findall(text))
+    # Une référence reproduite dans un passage brut n'est pas une citation
+    # ajoutée par l'assistant. Les clôtures plus courtes internes au passage
+    # ne peuvent pas fermer la barrière qui le contient.
+    outside_passages = re.sub(
+        r"(?ms)^(`{3,}|~{3,})[^\n]*\n.*?^\1[ \t]*$", "", text,
+    )
+    return set(CITATION_RE.findall(outside_passages))
 
 
 def _substantive_blocks(text: str) -> list[str]:
@@ -36,7 +43,13 @@ def _substantive_blocks(text: str) -> list[str]:
             section_is_substantive = any(word in title for word in SUBSTANTIVE_SECTIONS)
             prose = "\n".join(lines[1:]).strip()
         else:
-            prose = block
+            bold_heading = BOLD_HEADING_RE.match(lines[0].strip())
+            if bold_heading:
+                title = bold_heading.group(1).casefold()
+                section_is_substantive = any(word in title for word in SUBSTANTIVE_SECTIONS)
+                prose = "\n".join([bold_heading.group(2).strip(), *lines[1:]]).strip()
+            else:
+                prose = block
         normalized = prose.casefold()
         if (
             section_is_substantive

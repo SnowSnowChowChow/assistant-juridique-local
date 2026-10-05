@@ -3,6 +3,7 @@ param(
     [switch]$Mock,
     [switch]$Ollama,
     [string]$OllamaModel = 'hf.co/unsloth/Qwen3.8-27B-GGUF:UD-IQ3_S',
+    [string]$OllamaFlashModel = 'qwen3.5:9b',
     [switch]$CheckOnly,
     [switch]$WithoutHttps
 )
@@ -82,13 +83,20 @@ try {
             }
         }
         if (-not $availableModels) { throw "L'API locale Ollama n'a pas démarré." }
-        if ($OllamaModel -notin @($availableModels.data.id)) {
+        $installedModels = @($availableModels.data.id)
+        if ($OllamaModel -notin $installedModels) {
             throw "Le modèle Ollama demandé n'est pas installé : $OllamaModel"
+        }
+        if ($OllamaFlashModel -notin $installedModels) {
+            throw "Le modèle Flash Ollama demandé n'est pas installé : $OllamaFlashModel"
         }
         $env:LEGAL_LLM_BASE_URL = $ollamaEndpoint
         $env:LEGAL_LLM_MODEL = $OllamaModel
+        # Ne pas laisser une variable héritée sélectionner le 27B en mode Flash.
+        $env:LEGAL_LLM_FLASH_MODEL = $OllamaFlashModel
         $env:LEGAL_LLM_REASONING_EFFORT = 'none'
-        Write-Host "LLM Ollama : $OllamaModel" -ForegroundColor Green
+        Write-Host "LLM Ollama principal : $OllamaModel" -ForegroundColor Green
+        Write-Host "LLM Ollama Flash : $OllamaFlashModel" -ForegroundColor Green
     } elseif (-not $Mock) {
         $llm = Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList @(
             '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
