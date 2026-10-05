@@ -76,7 +76,7 @@ class HybridRetriever:
         for rank, (chunk_id, _score) in enumerate(dense, start=1):
             fused[chunk_id] = fused.get(chunk_id, 0.0) + 1.0 / (60 + rank)
         candidate_ids = [
-            item[0] for item in sorted(fused.items(), key=lambda pair: pair[1], reverse=True)[:30]
+            item[0] for item in sorted(fused.items(), key=lambda pair: pair[1], reverse=True)
         ]
         if not candidate_ids:
             return []
@@ -106,7 +106,11 @@ class HybridRetriever:
             .correlate(LegalDocument)
         )
         stmt = stmt.where(LegalVersion.id == selected_version.scalar_subquery())
-        rows = (await db.execute(stmt)).all()
+        # Les deux recherches fournissent au plus 100 candidats distincts.
+        # Éliminer les versions non retenues avant la limite évite qu'elles
+        # occupent les 30 places réservées au reclassement des passages utiles.
+        rows_by_id = {row[0].id: row for row in (await db.execute(stmt)).all()}
+        rows = [rows_by_id[chunk_id] for chunk_id in candidate_ids if chunk_id in rows_by_id][:30]
         evidence: list[Evidence] = []
         for chunk, version, document in rows:
             verified = bool(

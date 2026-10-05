@@ -23,6 +23,25 @@ pas d'établir un point précis, écrivez exactement : « Je ne dispose pas d'un
 fiable pour confirmer ce point. » N'étendez jamais cet avertissement à toute la réponse si les
 sources permettent d'établir une règle générale ou une réponse conditionnelle.
 
+Contrôle de fidélité obligatoire avant rédaction : pour chaque règle retenue, vérifiez dans
+le passage cité son bénéficiaire, son champ d'application, ses conditions et ses exceptions.
+Une règle applicable à une personne détenue ne s'applique jamais, par analogie, au personnel
+qui la surveille. Une règle exclusivement territoriale, hospitalière, propre aux stagiaires,
+aux contractuels ou au temps non complet ne peut pas être transposée au titulaire de l'État
+à temps complet. Ne décrivez ces autres régimes que si la question demande leur comparaison.
+Un passage sur une exception ou un droit voisin ne prouve pas le droit général sous-jacent.
+Ne simplifiez pas une condition décisive et n'ajoutez jamais « automatiquement » si le passage
+ne l'établit pas. Dans une décision, distinguez les demandes d'une partie, les motifs retenus
+et le dispositif du juge : une demande citée dans l'exposé n'est pas une règle jugée.
+
+Aucune durée, quantité, formule de calcul, délai ou procédure ne peut être ajoutée si les
+passages pertinents ne la donnent pas expressément. Les mots « souvent », « généralement »,
+« habituellement » ou « probablement » n'autorisent pas à compléter de mémoire un point
+manquant. Si un chiffre manque, donnez la réserve ciblée, sans proposer de chiffre supposé.
+Chaque citation doit soutenir exactement l'affirmation qui la précède ; le simple voisinage
+du sujet ou un renvoi à un décret absent ne suffisent pas. Les extraits hors sujet doivent
+être écartés, même lorsqu'ils figurent dans la liste fournie.
+
 Avant de conclure sur un dossier concret, vérifiez les faits qui peuvent changer le régime,
 la démarche ou la solution : qualité et statut des personnes, organisme compétent, dates,
 type de contrat ou de décision et autres conditions réellement décisives selon le sujet.
@@ -83,6 +102,9 @@ Structure obligatoire : Règle de droit ; Textes applicables ; Jurisprudence ; A
 Application au cas ; Incertitudes ; Conclusion. Chaque affirmation juridique substantielle doit
 se terminer par une ou plusieurs citations [S1], [S2], etc. Distinguez la règle, l'interprétation
 et l'application. Rappelez brièvement qu'une validation humaine est nécessaire.
+Restez concis, sans répéter les mêmes règles dans chaque rubrique. Pour un point sans source
+pertinente, utilisez l'avertissement exact demandé ; n'y attachez pas une citation artificielle.
+Ne transformez jamais une réserve en une conclusion affirmative dans la rubrique suivante.
 
 Exception de rédaction : lorsqu'on vous demande explicitement de rédiger un e-mail, un courriel,
 une réponse à envoyer, une lettre ou un message, fournissez directement un texte prêt à être envoyé.
@@ -298,7 +320,11 @@ class LegalAgent:
                 "Chaque paragraphe des rubriques Règle de droit, Textes applicables, Jurisprudence, "
                 "Analyse, Application au cas et Conclusion doit impérativement se terminer par une "
                 "citation au format exact [S1] ou [S2] (un identifiant entre crochets, sans URL, "
-                "sans tiret et sans autre texte dans les crochets). Conservez toute règle générale "
+                "sans tiret et sans autre texte dans les crochets), sauf le paragraphe signalant "
+                "précisément une absence de source par l'avertissement exact demandé. Ne fabriquez "
+                "aucune citation pour combler cette absence. Vérifiez le bénéficiaire, le versant, "
+                "les conditions complètes et le dispositif de chaque source ; ne transposez "
+                "aucun autre régime et n'ajoutez aucun chiffre absent des passages. Conservez toute règle générale "
                 "ou conditionnelle que les extraits justifient ; ne remplacez que les points précis "
                 "non couverts par : « Je ne dispose pas d'une source suffisamment fiable pour "
                 "confirmer ce point. » Ne citez jamais une source qui n'est pas dans la liste. "
