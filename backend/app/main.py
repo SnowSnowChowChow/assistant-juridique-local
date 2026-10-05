@@ -182,6 +182,9 @@ async def ready() -> dict[str, object]:
     return {
         "status": "ready" if semantic_ready and not settings.llm_base_url.startswith("mock://") else "not_ready",
         "llm_mode": "mock" if settings.llm_base_url.startswith("mock://") else "local",
+        "answer_mode": settings.answer_mode,
+        "llm_model": settings.llm_model,
+        "llm_flash_model": settings.llm_flash_model,
         "piste_configured": services.piste.configured,
         "piste_authentication_validated": services.piste.authentication["validated"],
         "source_access_validated": {

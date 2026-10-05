@@ -50,6 +50,7 @@ export type CorpusStats = {
   indexed_chunks: number;
   profile_id: string;
   semantic_ready: boolean;
+  answer_mode: "analysis" | "documentary";
   index: {
     state: "ready" | "empty" | "missing" | "mismatch" | "incomplete";
     ready: boolean;

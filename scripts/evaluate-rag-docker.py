@@ -205,6 +205,7 @@ async def evaluate(args: argparse.Namespace) -> dict[str, Any]:
 
         services = get_services()
         report["model"] = settings.llm_model
+        report["answer_mode"] = settings.answer_mode
         report["embedding_model"] = settings.embedding_model
         report["embedding_revision"] = settings.embedding_revision
         report["reranker_model"] = settings.reranker_model
@@ -232,12 +233,20 @@ async def evaluate(args: argparse.Namespace) -> dict[str, Any]:
                 if not answer.strip():
                     raise RuntimeError("Le modèle n'a renvoyé aucun texte.")
                 valid, invalid = validate_citations(answer, evidence)
+                selected_ids = citation_keys(answer)
+                documentary_exact = (
+                    all(item.text in answer for item in evidence if item.id in selected_ids)
+                    and (bool(selected_ids) or NO_SOURCE_WARNING in answer)
+                    and not (selected_ids - {item.id for item in evidence})
+                ) if settings.answer_mode == "documentary" else None
                 result.update(
                     state="completed",
                     answer=answer,
                     evidence=[asdict(item) for item in evidence],
                     evidence_count=len(evidence),
                     needs_clarification=needs_clarification,
+                    documentary_exact_passages=documentary_exact,
+                    selected_passages=len(selected_ids),
                     citations={
                         "valid": valid,
                         "invalid_ids": sorted(invalid),

@@ -29,6 +29,7 @@ async def corpus_stats(
         "documents": documents or 0, "versions": versions or 0, "chunks": chunks or 0,
         "indexed_chunks": index["indexed_chunks"], "profile_id": index["profile_id"],
         "index": index,
+        "answer_mode": services.settings.answer_mode,
         "semantic_ready": bool(index["ready"] and index["profile"]["provider"] == "bge-m3"),
     }
 

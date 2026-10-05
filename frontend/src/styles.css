@@ -81,6 +81,8 @@ input:focus, textarea:focus, select:focus { border-color: #5e8f80; box-shadow: 0
 .message-body h2 { margin: 24px 0 8px; font-family: "Segoe UI", system-ui, sans-serif; font-size: 15px; }
 .message-body h2:first-child { margin-top: 0; }
 .message-body p { margin-bottom: 11px; }
+.message-body pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+.message-body pre code { font: inherit; }
 .user .message-body { padding: 11px 14px; border: 1px solid var(--line); border-radius: 2px 12px 12px 12px; background: white; }
 .sources { margin-top: 17px; border-top: 1px solid var(--line); }
 .sources summary { display: flex; align-items: center; gap: 6px; padding: 11px 0; color: #537267; cursor: pointer; font-size: 12px; font-weight: 700; }

@@ -101,10 +101,14 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [error, setError] = useState("");
   const [analysisMode, setAnalysisMode] = useState<AnalysisMode>("fast");
+  const [runtimeMode, setRuntimeMode] = useState({ answer_mode: "analysis", llm_model: "", llm_flash_model: "" });
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const watchStopRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    void api<typeof runtimeMode>("/health/ready").then(setRuntimeMode).catch(() => undefined);
+  }, []);
 
   const load = useCallback(async () => {
     if (!activeId) return setDetail(null);
@@ -200,6 +204,7 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
   return (
     <section className="chat-page">
       <header className="page-header"><div><p className="eyebrow">DOSSIER DE TRAVAIL</p><h2>{detail?.title ?? "Conversation"}</h2></div><div className="header-actions"><button className="quiet-button" onClick={() => void onRename()} aria-label="Renommer"><Pencil size={15} /></button><button className="quiet-button danger" onClick={() => void onDelete()} aria-label="Supprimer"><Trash2 size={15} /></button><span className="local-badge"><ShieldCheck size={14} /> Traitement local</span></div></header>
+      {runtimeMode.answer_mode === "documentary" && <p className="disclaimer" role="status">Recherche documentaire : les réponses présentent des passages exacts et leurs références. L’analyse juridique et la rédaction automatique restent expérimentales ; utilisez Documents pour remplir le canevas avec un texte vérifié.</p>}
       <div className="messages">
         {detail?.messages.map((message) => (
           <article className={`message ${message.role}`} key={message.id}>
@@ -217,17 +222,17 @@ function ChatPage({ activeId, refresh, onRename, onDelete }: { activeId: string 
         {busy && <div className="generation-status" role="status" aria-live="polite" aria-label="Analyse juridique en cours">
           <div className="generation-status-heading"><RefreshCw className="spin" size={16} /><span>{progressLabel}</span><strong>{progress}%</strong></div>
           <div className="progress-track" aria-hidden="true"><span style={{ width: `${Math.max(7, progress)}%` }} /></div>
-          <small>Temps écoulé : {elapsedLabel} · Mode : {analysisMode === "deep" ? "analyse approfondie · Qwen 27B" : analysisMode === "flash" ? "Flash · Qwen 3.5 9B" : "rapide · Qwen 27B"}</small>
+          <small>Temps écoulé : {elapsedLabel} · {runtimeMode.answer_mode === "documentary" ? "Sélection de passages" : analysisMode === "deep" ? "Analyse approfondie" : analysisMode === "flash" ? "Flash" : "Rapide"} · {analysisMode === "flash" ? runtimeMode.llm_flash_model : runtimeMode.llm_model}</small>
           <button type="button" className="cancel-generation" onClick={() => void cancelGeneration()}><X size={14} /> Interrompre</button>
         </div>}
         {error && <p className="error">{error}</p>}<div ref={endRef} />
       </div>
       {attachments.length > 0 && <div className="attachment-chips">{attachments.map((item) => <span key={item.id}>{item.filename}<button type="button" onClick={() => setAttachments((current) => current.filter((candidate) => candidate.id !== item.id))} aria-label={`Retirer ${item.filename}`}><X size={13} /></button></span>)}</div>}
-      <div className="analysis-mode" role="group" aria-label="Mode d’analyse">
+      {runtimeMode.answer_mode !== "documentary" && <div className="analysis-mode" role="group" aria-label="Mode d’analyse">
         <button type="button" className={analysisMode === "flash" ? "active" : ""} disabled={busy} onClick={() => setAnalysisMode("flash")}><strong>Flash</strong><span>Réponses courtes et demandes simples</span></button>
         <button type="button" className={analysisMode === "fast" ? "active" : ""} disabled={busy} onClick={() => setAnalysisMode("fast")}><strong>Rapide</strong><span>Questions courantes, résumés et rédaction</span></button>
         <button type="button" className={analysisMode === "deep" ? "active" : ""} disabled={busy} onClick={() => setAnalysisMode("deep")}><strong>Analyse approfondie</strong><span>Dossiers complexes et comparaisons juridiques</span></button>
-      </div>
+      </div>}
       <form className="composer" onSubmit={send}>
         <input ref={fileRef} className="file-input" type="file" accept=".pdf,.docx,.txt,.xlsx,.pptx" onChange={(event) => void attach(event.target.files?.[0])} />
         <button type="button" className="icon-button" aria-label="Joindre un document" disabled={uploading} onClick={() => fileRef.current?.click()}>{uploading ? <RefreshCw className="spin" size={18} /> : <FilePlus2 size={20} />}</button>

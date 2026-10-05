@@ -14,7 +14,13 @@ FRENCH_STOP_WORDS = {
     "a", "au", "aux", "avec", "ce", "ces", "de", "des", "du", "en", "entre",
     "et", "la", "le", "les", "me", "moi", "parle", "pour", "que", "qui", "sur",
     "une", "un",
+    "aucun", "aucune", "comment", "concernant", "dans", "dont",
+    "elle", "elles", "est", "expliquer", "il", "ils", "leur", "leurs", "mais", "mes", "ne", "nos",
+    "notre", "nous", "on", "ou", "où", "pourquoi", "présentation", "présenter",
+    "quand", "quel", "quelle", "quelles", "quels", "quoi",
+    "sa", "se", "ses", "si", "son", "sont", "vos", "votre", "vous",
 }
+INVARIABLE_PLURALS = {"concours", "corps", "permis", "recours", "temps"}
 QUERY_ALIASES = {
     "fonctionne": "fonctionnaire",
     "fonctionaire": "fonctionnaire",
@@ -65,9 +71,14 @@ class HybridRetriever:
         *,
         applicable_date: date | None = None,
         limit: int = 10,
+        lexical_query: str | None = None,
     ) -> list[Evidence]:
         expanded_query = expand_legal_query(query)
-        lexical = await self._lexical(db, expanded_query, 50)
+        # Un sujet court évite que les consignes de rédaction noient FTS.
+        # La question complète conserve le contexte pour le dense/reclassement.
+        lexical = await self._lexical(
+            db, expand_legal_query(lexical_query) if lexical_query and lexical_query.strip() else expanded_query, 50,
+        )
         query_vector = (await self.embeddings.embed([expanded_query]))[0]
         dense = await self.vectors.search(query_vector, limit=50)
         fused: dict[str, float] = {}
@@ -158,18 +169,26 @@ class HybridRetriever:
         return await self.reranker.rerank(expanded_query, evidence, limit=min(limit, 15))
 
     async def _lexical(self, db: AsyncSession, query: str, limit: int) -> list[tuple[str, float]]:
-        raw_terms = re.findall(r"[\wÀ-ÿ'-]{2,}", query.casefold())
+        # Séparer les apostrophes évite de chercher la phrase « l agent »
+        # quand la source contient simplement « agent ».
+        raw_terms = re.findall(r"[\wÀ-ÿ-]{2,}", query.casefold())
         terms: list[str] = []
         for term in raw_terms:
             term = QUERY_ALIASES.get(term, term)
-            if term in FRENCH_STOP_WORDS or len(term) < 3 or term in terms:
+            if term in FRENCH_STOP_WORDS or len(term) < 3:
+                continue
+            # unicode61 neutralise les accents, mais ne rapproche pas les
+            # singuliers/pluriels : « congés annuels » devient congé* annuel*.
+            if len(term) > 4 and term.endswith("s") and term not in INVARIABLE_PLURALS:
+                term = term[:-1]
+            if term in terms:
                 continue
             terms.append(term)
-            if len(terms) == 20:
+            if len(terms) == 64:
                 break
         if not terms:
             return []
-        fts_query = " OR ".join(f'"{term.replace(chr(34), "")}"' for term in terms)
+        fts_query = " OR ".join(f'"{term.replace(chr(34), "")}"*' for term in terms)
         try:
             rows = await db.execute(
                 text(

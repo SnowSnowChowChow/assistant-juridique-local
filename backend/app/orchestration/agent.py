@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Sequence
 from datetime import date
 
@@ -9,7 +10,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.orchestration.citations import fail_closed, validate_citations
 from app.orchestration.clarification import assess_case_clarification, clarification_needed
+from app.orchestration.grounding import (
+    GroundingSelectionError,
+    parse_selection,
+    render_documentary_answer,
+    selection_messages,
+)
 from app.orchestration.institution import staff_retrieval_query
+from app.orchestration.search_query import parse_query, query_messages
 from app.orchestration.terminology import terminology_instruction
 from app.providers.interfaces import Evidence, LLMProvider
 from app.rag.retrieval import HybridRetriever
@@ -187,6 +195,13 @@ class LegalAgent:
         previous_questions: str = "",
     ) -> tuple[str, list[Evidence], bool]:
         selected_model = self.settings.llm_flash_model if flash else self.settings.llm_model
+        documentary = self.settings.answer_mode == "documentary"
+        if documentary and re.fullmatch(r"\s*(bonjour|bonsoir|salut|merci|hello)[!?.\s]*", question, re.I):
+            return (
+                "Bonjour. Posez votre question pour retrouver les passages du corpus officiel. "
+                "Cette version présente les sources ; l'analyse juridique rédigée reste expérimentale.",
+                [], False,
+            )
         preliminary_question = (
             clarification_needed(
                 question,
@@ -202,7 +217,7 @@ class LegalAgent:
         if self.settings.organization_unit.casefold() == "drhrs":
             clarification_context += "\n" + terminology_instruction()
         try:
-            model_question = await assess_case_clarification(
+            model_question = None if documentary else await assess_case_clarification(
                 self.llm,
                 question,
                 clarification_details,
@@ -218,11 +233,19 @@ class LegalAgent:
             return model_question, [], True
         if clarification_details:
             question = f"{question}\n\nPrécisions fournies par l'utilisateur : {clarification_details}"
+        lexical_query = None
+        if documentary:
+            raw_query = await self.llm.complete(
+                query_messages(question), temperature=0.0, thinking=False,
+                model=selected_model, max_tokens=128,
+            )
+            lexical_query = parse_query(raw_query, question)
         retrieved = await self.retriever.search(
             db,
             staff_retrieval_query(question, self.settings.public_service_branch),
             applicable_date=applicable_date,
             limit=10,
+            **({"lexical_query": lexical_query} if lexical_query else {}),
         )
         evidence = [
             Evidence(
@@ -236,10 +259,37 @@ class LegalAgent:
                 decision_number=item.decision_number,
                 decision_date=item.decision_date,
                 score=item.score,
-                metadata={**item.metadata, "chunk_id": item.id},
+                metadata={**item.metadata, "chunk_id": item.id, "lexical_query": lexical_query},
             )
             for index, item in enumerate(retrieved, start=1)
         ]
+        if documentary:
+            selected_ids: list[str] = []
+            if evidence:
+                raw_selection = await self.llm.complete(
+                    selection_messages(question, evidence),
+                    temperature=0.0, thinking=False, model=selected_model, max_tokens=256,
+                )
+                try:
+                    selected_ids = parse_selection(raw_selection, evidence)
+                except GroundingSelectionError:
+                    logging.getLogger(__name__).warning(
+                        "La sélection documentaire a été refusée : réponse structurée invalide."
+                    )
+            answer = render_documentary_answer(selected_ids, evidence)
+            if attachments:
+                answer = (
+                    "Les pièces jointes ne sont pas analysées dans ce mode documentaire. "
+                    "Les passages ci-dessous proviennent du corpus indexé.\n\n" + answer
+                )
+            if re.search(r"\b(rédig\w*|redig\w*|courrier|courriel|lettre|docx|word)\b|e-mail", question, re.I):
+                answer = (
+                    "La rédaction automatique d'un courrier juridique reste expérimentale dans cette "
+                    "version. Pour utiliser le canevas Word, ouvrez Documents et renseignez ses champs "
+                    "avec un texte vérifié. Les passages ci-dessous peuvent vous aider à le préparer.\n\n"
+                    + answer
+                )
+            return answer, evidence, False
         # Le modèle dispose de 32K tokens. On réserve un tiers à son raisonnement
         # et à sa réponse, et on borne les entrées à environ deux tiers. Le calcul
         # en caractères est volontairement prudent pour les textes juridiques français.

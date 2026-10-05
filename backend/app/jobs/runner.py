@@ -189,7 +189,11 @@ class JobRunner:
         )
         await self._raise_if_cancelled(job.id)
         generated_document: GeneratedDocument | None = None
-        if self._requests_word_document(payload["question"]) and not asks_clarification:
+        if (
+            self.services.settings.answer_mode != "documentary"
+            and self._requests_word_document(payload["question"])
+            and not asks_clarification
+        ):
             generated_document = await self._generate_word_from_answer(db, job.owner_id, answer)
             if generated_document:
                 answer += (

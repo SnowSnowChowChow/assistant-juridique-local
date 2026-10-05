@@ -5,6 +5,7 @@ import os
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -45,6 +46,10 @@ class Settings(BaseSettings):
     llm_thinking: bool = False
     llm_keep_alive: str = "10m"
     llm_reasoning_effort: str = ""
+    # Le mode documentaire ne publie que des passages stockés côté serveur.
+    # Le mode analyse reste expérimental : une citation valide ne prouve pas
+    # la fidélité de l'interprétation produite par le modèle.
+    answer_mode: Literal["analysis", "documentary"] = "analysis"
 
     # Profil de ce déploiement, pas une source juridique ni le statut d'un agent.
     organization_name: str = ""

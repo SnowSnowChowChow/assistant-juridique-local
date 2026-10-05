@@ -20,7 +20,13 @@ NON_LEGAL_BLOCKS = (
 
 
 def citation_keys(text: str) -> set[str]:
-    return set(CITATION_RE.findall(text))
+    # Une référence reproduite dans un passage brut n'est pas une citation
+    # ajoutée par l'assistant. Les clôtures plus courtes internes au passage
+    # ne peuvent pas fermer la barrière qui le contient.
+    outside_passages = re.sub(
+        r"(?ms)^(`{3,}|~{3,})[^\n]*\n.*?^\1[ \t]*$", "", text,
+    )
+    return set(CITATION_RE.findall(outside_passages))
 
 
 def _substantive_blocks(text: str) -> list[str]:
