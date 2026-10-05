@@ -213,7 +213,15 @@ class LegifranceConnector:
         if not self.client.configured:
             return False
         try:
-            await self.client.request("GET", f"{self.base_url}/search/ping")
+            # Production ping endpoints can return HTTP 500 while the API works.
+            # This supported, bounded request verifies access without collecting texts.
+            payload = await self.client.request(
+                "POST", f"{self.base_url}/list/code",
+                json_body={"pageNumber": 1, "pageSize": 1},
+            )
+            if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+                self.client._record_access("legifrance", ValueError("Réponse de liste inexploitable"))
+                return False
             return True
         except Exception:
             return False

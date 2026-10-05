@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,7 +14,12 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.config import Settings
-from app.legal_sources.piste import JudilibreConnector, PisteClient, retry_after_seconds
+from app.legal_sources.piste import (
+    JudilibreConnector,
+    LegifranceConnector,
+    PisteClient,
+    retry_after_seconds,
+)
 from app.legal_sources.sync import INITIAL_CODES, LegalSyncService
 from app.rag.ingestion import IngestResult
 from app.storage.database import Base, build_engine
@@ -52,6 +58,32 @@ async def test_credentials_do_not_claim_authenticated_access(tmp_path: Path) -> 
     assert client.connection_status("legifrance")["validated"] is None
     # OAuth succeeded without imposing an unrelated KeyId requirement.
     assert client.settings.piste_key_id == ""
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_legifrance_check_uses_one_supported_metadata_record(tmp_path: Path) -> None:
+    client = PisteClient(source_settings(tmp_path))
+    mock_token()
+    route = respx.post(f"{client.settings.legifrance_base_url}/list/code").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": "LEGITEXT-example"}]}),
+    )
+    assert await LegifranceConnector(client).health() is True
+    assert route.call_count == 1
+    assert json.loads(route.calls[0].request.content) == {"pageNumber": 1, "pageSize": 1}
+    assert client.connection_status("legifrance")["validated"] is True
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_legifrance_check_rejects_an_unusable_response(tmp_path: Path) -> None:
+    client = PisteClient(source_settings(tmp_path))
+    mock_token()
+    respx.post(f"{client.settings.legifrance_base_url}/list/code").mock(
+        return_value=httpx.Response(200, json={"unexpected": "not a list response"}),
+    )
+    assert await LegifranceConnector(client).health() is False
+    assert client.connection_status("legifrance")["validated"] is False
 
 
 @pytest.mark.asyncio

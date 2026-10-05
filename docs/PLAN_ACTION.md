@@ -2,6 +2,22 @@
 
 État de référence : 2 octobre 2026. Ce document distingue les fonctions déjà présentes dans le code, les validations encore nécessaires et les évolutions à réaliser. Un lot n’est terminé que lorsque ses critères d’acceptation sont vérifiés.
 
+## Point de reprise du 5 octobre
+
+La tranche « corpus Docker » traite la migration sélective des 319 documents,
+la recherche BGE-M3 CPU, les profils d’index, les dates de validité inconnues,
+les connexions PISTE, la programmation séquentielle des trois sources et les
+états de l’administration. L’ancien volume, les données Windows et le code
+antérieur restent conservés. Les résultats effectivement vérifiés figurent
+dans [VERIFICATION.md](VERIFICATION.md) ; le guide
+[MISE_EN_SERVICE_DOCKER.md](MISE_EN_SERVICE_DOCKER.md) donne les commandes.
+
+Les tableaux et lots ci-dessous décrivent le point de départ du 2 octobre et
+les objectifs du produit. Ils ne remplacent pas le constat courant. Restent
+distincts de cette tranche : publication Internet, enrichissement documentaire
+au-delà des fonds ciblés, recherche de jurisprudence à la demande, nouveaux
+canevas métier et recette avec cinq utilisateurs.
+
 ## Objectif
 
 Fournir à cinq utilisateurs au maximum un assistant qui retrouve des textes officiels et des jurisprudences pertinentes, explique les règles applicables à une situation et prépare des projets de courriers dans des canevas définis par le service.

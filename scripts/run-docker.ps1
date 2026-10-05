@@ -51,7 +51,9 @@ try {
         }
         'Build' { Invoke-TaskDocker ($taskCompose + @('build', 'app')) }
         'Start' {
-            Invoke-TaskDocker ($taskCompose + @('up', '--detach', '--build'))
+            # Garder l'image validée, notamment celle conservée pour le retour arrière.
+            # Une modification du code nécessite d'abord l'action Build explicite.
+            Invoke-TaskDocker ($taskCompose + @('up', '--detach', '--no-build'))
             Write-Host "Application locale : http://127.0.0.1:$taskAppPort"
             Write-Host 'Les modèles et les sources ne sont pas téléchargés automatiquement par ce script.'
         }

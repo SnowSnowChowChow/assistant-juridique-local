@@ -25,15 +25,15 @@ Le script lit `.docker.env` et ajoute automatiquement l'override de modèles en
 lecture seule lorsque `OLLAMA_EXISTING_MODELS` y est renseigné. Le port indiqué
 par `APP_PORT` dans ce fichier est celui à ouvrir dans le navigateur.
 
-L'inférence GPU et une conversion PDF LibreOffice ont été vérifiées sur des
-données fictives. Le [compte rendu](VERIFICATION.md) précise leurs limites.
-L'index reste `hash`, le corpus Linux est neuf et la synchronisation automatique
-est désactivée. Le passage à BGE, les appels réels aux API et les canevas métier
-doivent encore être validés.
+La reprise du 5 octobre prépare BGE-M3 et son reclassement CPU, le corpus
+officiel et le canevas dans un volume distinct. Les accès réels Légifrance et
+Judilibre ont été testés séparément. La bascule sur ce profil attend la fin de
+la reconstruction et des six essais RH. Le [compte rendu](VERIFICATION.md)
+consigne l’état constaté et les limites, dont la couverture documentaire.
 
 ## Reprise du corpus et recherche réelle
 
-Le profil BGE-M3, les secrets PISTE, la migration sélective, la reconstruction de tous les vecteurs et le retour arrière sont décrits dans [MISE_EN_SERVICE_DOCKER.md](MISE_EN_SERVICE_DOCKER.md). Les constats de la fondation ci-dessus datent du 2 octobre ; l’état courant est consigné dans [VERIFICATION.md](VERIFICATION.md).
+Le profil BGE-M3, les secrets PISTE, la migration sélective, la reconstruction de tous les vecteurs et le retour arrière sont décrits dans [MISE_EN_SERVICE_DOCKER.md](MISE_EN_SERVICE_DOCKER.md). Le démarrage d’un nouveau clone ci-dessous commence volontairement avec un corpus vide et des modèles simulés ; il ne remplace pas cette procédure de reprise.
 
 ## Prérequis
 
@@ -53,10 +53,14 @@ Depuis la racine du projet dans PowerShell :
 ```powershell
 .\scripts\run-docker.ps1 -Action Check
 .\scripts\run-docker.ps1 -Action Test
+.\scripts\run-docker.ps1 -Action Build
 .\scripts\run-docker.ps1 -Action Start
 ```
 
 Le script crée `.docker.env` à partir de `docker.env.example` s'il est absent.
+`Build` construit l’image ; `Start` démarre l’image existante sans la remplacer.
+Après une modification du code, utiliser `Build` avant `Start`. Un retour arrière
+utilise directement `Start` avec l’image précédente conservée.
 Le réglage initial est `runtime-core`, LLM simulé et index `hash` : il sert à
 valider le conteneur, les comptes et les canevas. **Ce n'est pas le profil cible
 de recherche juridique par le sens.** La collecte automatique est désactivée.
@@ -81,10 +85,13 @@ L'application PISTE doit posséder les souscriptions production Légifrance et
 Judilibre. L'accès OAuth nécessite le `client_id` et le `client_secret` ; la
 présence de ces valeurs ne garantit pas les droits effectifs ni les quotas.
 
-1. Copier `docker/piste.example.json` vers `docker/secrets/piste.json`.
-2. Renseigner les identifiants PISTE dans ce fichier local. Restreindre ses droits
-   d'accès au compte qui administre le poste. Ne pas les placer dans le frontend.
-3. Régler `PISTE_CREDENTIALS_FILE=/run/secrets/piste.json` dans `.docker.env`.
+1. Sur ce poste, utiliser `scripts/export-piste-docker.ps1` depuis le compte
+   Windows détenteur des identifiants DPAPI. Il crée le fichier protégé
+   `.secrets/docker/piste.json` sans afficher les valeurs.
+2. Sur un autre poste, préparer le même fichier depuis `docker/piste.example.json`
+   dans un dossier privé dont les droits sont restreints avant sa saisie.
+3. Régler `DOCKER_SECRETS_DIR=./.secrets/docker` et
+   `PISTE_CREDENTIALS_FILE=/run/secrets/piste.json` dans `.docker.env`.
 4. Recréer le service : `docker compose --env-file .docker.env up -d app`.
 
 Le répertoire est monté en lecture seule ; aucun secret n'est copié dans l'image.
@@ -152,15 +159,14 @@ impossibles puisque ce montage est en lecture seule. Utiliser
 reste possible pendant la validation du conteneur.
 
 Les bibliothèques du stage `runtime-rag` sont verrouillées par le `uv.lock`
-actuel. BGE et le reranker sont exécutés sur CPU par le code, mais le verrouillage
-actuel de PyTorch inclut aussi des dépendances CUDA Linux : cette image optionnelle
-est volumineuse. Un verrouillage CPU dédié reste une optimisation du plan.
-Les poids BGE seront téléchargés au premier usage dans `model-cache` ; prévoir
-ce téléchargement avant la recette et le fonctionnement hors ligne.
+actuel, avec PyTorch CPU sans les dépendances CUDA Linux. BGE et le reranker
+s’exécutent sur le processeur. Télécharger explicitement leurs révisions dans
+`model-cache` avant la reconstruction, comme indiqué dans le guide de reprise.
 
 Après contrôle du corpus et des accès, régler `AUTOMATIC_SOURCE_SYNC=true` pour
-activer la collecte administrative prévue dans le code. Cela ne planifie pas
-encore tous les connecteurs PISTE.
+activer les trois sources séquentielles toutes les 24 heures : Légifrance,
+Judilibre et justice administrative. Les plafonds et états de collecte restent
+visibles ; le rattrapage historique depuis 2007 reste manuel.
 
 ## Variante : conserver Ollama sur Windows
 

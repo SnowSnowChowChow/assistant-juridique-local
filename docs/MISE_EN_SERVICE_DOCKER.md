@@ -44,6 +44,18 @@ La migration refuse une destination déjà remplie, une source avec journal non 
 
 Le DOCX est chiffré avec la nouvelle clé Linux. Son nom, sa version, ses quatre champs et son empreinte originale sont conservés. La clé Linux et les fichiers chiffrés doivent toujours être sauvegardés ensemble.
 
+Pour sauvegarder ensuite ce volume, arrêter tous les conteneurs qui l’utilisent
+(serveur, reconstruction ou recette), puis exécuter :
+
+```powershell
+.\scripts\backup-docker-volume.ps1 -VolumeName rag-juridique_app-data-semantic-20261005
+```
+
+Le script refuse un volume en cours d’utilisation. L’archive locale contient la
+base, l’index, les pièces et la clé Linux ; son dossier est protégé par les droits
+Windows. Les poids de modèles et les identifiants PISTE hôte restent séparés.
+Le script suppose que l’image précédente `rag-juridique:gpu-smoke` est conservée.
+
 ## Modèles et reconstruction de l’index
 
 Télécharger explicitement les révisions dans le cache persistant :
@@ -67,6 +79,21 @@ Une reconstruction ultérieure avec le même découpage utilise la commande sans
 
 Chaque index porte le fournisseur, modèle, révision, dimension, normalisation et découpage. Une collection séparée reçoit les nouveaux vecteurs. Le manifeste est publié seulement après concordance SQLite/FTS/vecteurs et validation du commit. Une interruption laisse un marqueur qui bloque la recherche ; relancer la reconstruction avant de redémarrer. Aucun index `hash` ne peut être utilisé comme index BGE-M3.
 
+Le script `scripts/verify-corpus-docker.py` vérifie ensuite la copie réelle,
+serveur toujours arrêté. Il compare les champs et relations officiels, tous les
+textes conservés, le contenu FTS et l’ensemble des identifiants Qdrant, ainsi que
+le canevas déchiffré. Il exige `--confirm-server-stopped`, refuse les marqueurs
+d’index incomplet et enregistre un rapport de métadonnées sans textes ni secrets.
+Monter explicitement ce script dans le conteneur, la sauvegarde source en lecture
+seule sous `/migration`, et le dossier du rapport sous `/verification`.
+
+La recette `scripts/evaluate-rag-docker.py` s’exécute après ce contrôle, avant le
+démarrage du serveur. Elle utilise les vrais modèles et les six questions RH,
+avec SQLite en lecture seule ; les comptes, conversations et travaux restent
+vides. Son rapport local contient les réponses et les passages. La revue doit
+contrôler leur pertinence, le soutien de chaque affirmation et les réserves
+ciblées ; la seule présence d’un identifiant de citation ne suffit pas.
+
 ## Identifiants et mises à jour officielles
 
 Exporter les identifiants Windows existants depuis le compte qui peut les déchiffrer :
@@ -83,9 +110,19 @@ L’administration distingue identifiants présents, accès vérifié, collecte 
 
 ## Démarrage et retour arrière
 
+Après les contrôles de la copie, enregistrer le profil précédent dans
+`.docker.previous.env`, puis reprendre le profil validé dans `.docker.env` avec
+`APP_PORT=8010`. Sur ce poste, le profil de préparation est
+`.docker.semantic.env`. Activer `AUTOMATIC_SOURCE_SYNC=true` seulement après
+validation des connexions et de l’index. Ces fichiers restent hors Git.
+
 ```powershell
 .\scripts\run-docker.ps1 -Action Start -Gpu
 ```
+
+`Start` utilise l’image déjà construite. Pour une nouvelle version du code,
+exécuter explicitement `scripts/run-docker.ps1 -Action Build` avant le démarrage.
+Ne pas reconstruire l’image précédente lors d’un retour arrière.
 
 Pour revenir à l’instance précédente, arrêter le nouveau service, rétablir le fichier local sauvegardé et utiliser l’ancienne image sans la reconstruire :
 
@@ -97,5 +134,10 @@ docker compose --env-file .docker.env -f compose.yaml `
 ```
 
 Le volume précédent `rag-juridique_app-data` et l’image `rag-juridique:gpu-smoke` sont conservés. Le volume sémantique reste disponible pour diagnostic ou reprise. Ne pas supprimer les volumes lors d’un arrêt. Ce lot conserve l’accès local sur 8010 ; la publication Internet relève du lot suivant.
+
+Les données Windows sont préservées. Leur ancien index ne porte pas le nouveau
+profil obligatoire : son lancement exige le code antérieur conservé dans Git,
+ou une réindexation sur copie. Le retour arrière immédiat décrit ci-dessus
+réutilise l’ancienne image et l’ancien volume Docker.
 
 Les résultats réellement constatés sont consignés dans [VERIFICATION.md](VERIFICATION.md). Références des modèles : [BGE-M3](https://huggingface.co/BAAI/bge-m3), [reranker](https://huggingface.co/BAAI/bge-reranker-v2-m3), [PyTorch CPU avec uv](https://docs.astral.sh/uv/guides/integration/pytorch/).

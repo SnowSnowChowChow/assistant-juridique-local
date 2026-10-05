@@ -17,10 +17,10 @@ assert set(mapping) == {"objet", "corps", "formule_politesse", "signataire"}
 original = EncryptedFileStore(settings).read(template["encrypted_path"], "templates")
 assert hashlib.sha256(original).hexdigest() == template["sha256"]
 fields = {
-    "objet": "Vérification du canevas Docker — dossier fictif",
-    "corps": "Maître,\n\nCe courrier fictif permet de vérifier le remplissage du canevas après sa migration. Il ne concerne aucun dossier réel.\n\nLes quatre zones sont renseignées, avec les accents et la mise en page du document d’origine.",
+    "objet": "Test du canevas Docker",
+    "corps": "Ce courrier fictif vérifie les champs du canevas après sa migration dans Docker. Il ne concerne aucun dossier réel.",
     "formule_politesse": "Je vous prie d’agréer, Maître, l’expression de ma considération distinguée.",
-    "signataire": "Service de test — aucune signature réelle",
+    "signataire": "Service de test",
 }
 rendered = OpenXmlTemplateRenderer().render(original, {mapping[key]: value for key, value in fields.items()})
 output = Path("/verification")
